@@ -56,7 +56,18 @@ class Release:
         raise ValueError('Could not resolve the version tag to a commit')
 
     def current(self, *, missing_ok=False):
-        release = self.api(f'releases/tags/{self.tag}', missing_ok=missing_ok)
+        release = self.api(f'releases/tags/{self.tag}', missing_ok=True)
+        # The tag endpoint is for published releases. Authenticated listings
+        # also include drafts, including the one created by prepare().
+        page = 1
+        while release is None:
+            items = self.api(f'releases?per_page=100&page={page}')
+            release = next((item for item in items if item['tag_name'] == self.tag), None)
+            if release is not None or len(items) < 100:
+                break
+            page += 1
+        if release is None and not missing_ok:
+            raise ValueError(f'Release {self.tag} was not found')
         if release is not None and self.marker not in (release.get('body') or ''):
             raise ValueError('Refusing to change a release not prepared for this commit')
         return release

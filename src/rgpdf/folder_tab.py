@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QLocale, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QFileSystemWatcher, QLocale, QPoint, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from rgpdf.buttons import SettingsButton
+from rgpdf import __version__
 from rgpdf.export_dialog import WordExportDialog
 from rgpdf.i18n import translate
 from rgpdf.models import DocumentMatch, PreliminaryDocument, PreliminaryMatch, SearchOptions, SearchReport
@@ -218,13 +219,45 @@ class FolderTab(QWidget):
         self.toolbar_spacer = QWidget()
         self.toolbar_spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.settings_toolbar.addWidget(self.toolbar_spacer)
-        self.settings_toolbar.addSeparator()
-        for button in (
-            self.context_menu_button,
-            self.language_button,
-            self.theme_button,
+        self.more_button = SettingsButton("more")
+        self.more_button.setObjectName("moreSettingsButton")
+        self.settings_toolbar.addWidget(self.more_button)
+        self.settings_menu = QMenu(self)
+        self.settings_menu.setObjectName("settingsPanelMenu")
+        self.settings_menu.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
+        self.settings_panel = QWidget()
+        self.settings_panel.setObjectName("settingsPanel")
+        self.settings_panel.setMinimumWidth(290)
+        panel_layout = QVBoxLayout(self.settings_panel)
+        panel_layout.setContentsMargins(12, 10, 12, 10)
+        panel_layout.setSpacing(SettingsButton.SPACING)
+        self.settings_panel_title = QLabel()
+        self.settings_panel_title.setStyleSheet("font-weight: 600;")
+        panel_layout.addWidget(self.settings_panel_title)
+        self.settings_panel_labels = {}
+        for key, button in (
+            ("context", self.context_menu_button), ("language", self.language_button),
+            ("theme", self.theme_button),
         ):
-            self.settings_toolbar.addWidget(button)
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(button)
+            label = QLabel()
+            self.settings_panel_labels[key] = label
+            row.addWidget(label, 1)
+            panel_layout.addLayout(row)
+        divider = QFrame()
+        divider.setObjectName("settingsPanelDivider")
+        divider.setFixedHeight(1)
+        panel_layout.addWidget(divider)
+        self.version_label = QLabel(f"rgPDF {__version__}")
+        self.version_label.setObjectName("settingsPanelVersion")
+        self.version_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        panel_layout.addWidget(self.version_label)
+        panel_action = QWidgetAction(self.settings_menu)
+        panel_action.setDefaultWidget(self.settings_panel)
+        self.settings_menu.addAction(panel_action)
+        self.more_button.clicked.connect(self._show_settings_panel)
 
         self.highlight_panel = QFrame()
         self.highlight_panel.setObjectName("highlightPanel")
@@ -331,6 +364,28 @@ class FolderTab(QWidget):
         menu.addAction(action)
         return button, menu, content
 
+    def _refresh_settings_panel(self):
+        self.settings_panel_title.setText(self.t("settings"))
+        self.more_button.setToolTip(self.t("settings"))
+        self.settings_panel_labels["language"].setText(self.language_button.toolTip())
+        self.settings_panel_labels["theme"].setText(self.theme_button.toolTip())
+        state = self.t("enabled" if self.context_menu_button.isChecked() else "disabled")
+        self.settings_panel_labels["context"].setText(f"{self.t('context_title')}：{state}")
+
+    def _show_settings_panel(self):
+        if self.settings_menu.isVisible():
+            self.settings_menu.hide()
+            return
+        self.host._refresh_context_menu_button()
+        self._refresh_settings_panel()
+        right = self.more_button.mapTo(self.settings_toolbar, QPoint(self.more_button.width(), 0)).x()
+        point = QPoint(right - self.settings_menu.sizeHint().width(), self.settings_toolbar.height())
+        self.settings_menu.popup(self.settings_toolbar.mapToGlobal(point))
+
+    def _toggle_panel_integration(self):
+        self.settings_menu.hide()
+        self.host._toggle_context_menu()
+
     @staticmethod
     def _field_with_help(field: QWidget, button: SettingsButton) -> QWidget:
         layout = QHBoxLayout()
@@ -387,7 +442,7 @@ class FolderTab(QWidget):
         self.pattern_help_button.clicked.connect(self._show_pattern_help)
         self.stem_filter_help_button.clicked.connect(self._show_stem_filter_help)
         self.language_button.clicked.connect(self._cycle_language)
-        self.context_menu_button.clicked.connect(self.host._toggle_context_menu)
+        self.context_menu_button.clicked.connect(self._toggle_panel_integration)
         self.theme_button.clicked.connect(self._cycle_theme)
         self.recursive_button.toggled.connect(self._recursive_changed)
         self.case_button.toggled.connect(self._case_changed)
@@ -977,6 +1032,7 @@ class FolderTab(QWidget):
             f"{self.t('theme')}：{self.t(self.theme_preference)}"
         )
         self.theme_button.setAccessibleName(self.theme_button.toolTip())
+        self._refresh_settings_panel()
         self.recursive_button.set_icon_kind("recursive")
         self.recursive_button.setToolTip(
             f"{self.t('recursive')}：{self.t('enabled' if self.recursive_button.isChecked() else 'disabled')}"

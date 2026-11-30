@@ -153,7 +153,7 @@ def release(monkeypatch):
     data = {'draft': True, 'body': value.marker, 'assets': []}
     calls = []
     monkeypatch.setattr(value, 'verify_tag', lambda: None)
-    monkeypatch.setattr(value, 'api', lambda *a, **k: data)
+    monkeypatch.setattr(value, 'api', lambda path, **k: [] if path.startswith('releases?') else data)
     monkeypatch.setattr(value, 'gh', lambda *a, **k: calls.append(a))
     return value, data, calls
 
@@ -203,7 +203,7 @@ def test_prepare_creates_bilingual_draft_and_resumes_only_that_commit(tmp_path, 
     data = None
     calls = []
     monkeypatch.setattr(value, 'verify_tag', lambda: None)
-    monkeypatch.setattr(value, 'api', lambda *a, **k: data)
+    monkeypatch.setattr(value, 'api', lambda path, **k: [] if path.startswith('releases?') else data)
     def gh(*args, **kwargs):
         nonlocal data
         calls.append(args)
@@ -220,6 +220,19 @@ def test_prepare_creates_bilingual_draft_and_resumes_only_that_commit(tmp_path, 
     data['draft'] = False
     with pytest.raises(ValueError, match='already published'):
         value.prepare(tmp_path)
+
+
+def test_draft_lookup_falls_back_to_paginated_release_listing(monkeypatch):
+    value = releases.Release('owner/repo', 'v1.0.0', 'a' * 40)
+    draft = {'tag_name': value.tag, 'draft': True, 'body': value.marker}
+    def api(path, **kwargs):
+        if path.startswith('releases/tags/'):
+            return None
+        if path.endswith('page=1'):
+            return [{'tag_name': f'other-{i}'} for i in range(100)]
+        return [draft]
+    monkeypatch.setattr(value, 'api', api)
+    assert value.current() is draft
 
 
 def test_startup_waits_for_gui_not_just_primary_process(tmp_path):

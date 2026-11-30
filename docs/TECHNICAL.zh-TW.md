@@ -81,9 +81,9 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 
 ## 介面與保存設定
 
-每個 FolderTab 的「搜尋標的」內新增有標籤的搜尋選項列，放入既有六個 34 px 按鈕並保留 4 px 間距；主工具列保留外觀、快取、匯出與整合工具。各標籤獨立保存及搜尋期間停用的行為不變。檔案與命中項目以垂直 QSplitter 上下排列，檔案在上，右側仍為預覽。Qt 的 splitter state 同時保存方向與尺寸，因此還原舊版狀態後強制改為垂直，既有分配比例可繼續使用。
+每個 FolderTab 的「搜尋標的」內新增有標籤的搜尋選項列，放入既有六個 34 px 按鈕並保留 4 px 間距；主工具列保留檔案、螢光筆、快取與匯出工具；右側「…」面板容納共用的外觀／整合設定與版本資訊。各標籤獨立保存及搜尋期間停用的行為不變。檔案與命中項目以垂直 QSplitter 上下排列，檔案在上，右側仍為預覽。Qt 的 splitter state 同時保存方向與尺寸，因此還原舊版狀態後強制改為垂直，既有分配比例可繼續使用。
 
-檔案管理員整合改由語系左側的 context_menu_button 狀態按鈕註冊／解除，並保留 CLI。MainWindow 在啟動、切換標籤及操作後依實際註冊同步所有標籤，失敗時還原狀態；tooltip 說明註冊／解除，不支援的平台停用按鈕。按鈕沿用 34 px 尺寸、32 px 狀態底色與 1 px 資料夾／選單圖示。`app.parse_arguments` 接受多個位置參數及 `--` 分隔符；`open_startup_paths` 解析路徑、將檔案映射為父資料夾，於恢復工作階段後開啟標籤。僅依賴標準函式庫的 bootstrap 會在載入 GUI／PDF 引擎前將路徑交給目前使用者的主要執行個體，不自動搜尋；未傳參數時喚回視窗，--new-window 則略過轉交。封裝版使用 sys.executable；Python 安裝使用目前直譯器搭配 `-m rgpdf`，Windows 優先使用同環境的 pythonw.exe，不依賴 PATH 或工作目錄。
+檔案管理員整合改由「…」設定面板內的 context_menu_button 狀態按鈕註冊／解除，並保留 CLI。MainWindow 在啟動、切換標籤及操作後依實際註冊同步所有標籤，失敗時還原狀態；tooltip 說明註冊／解除，不支援的平台停用按鈕。按鈕沿用 34 px 尺寸、32 px 狀態底色與 1 px 資料夾／選單圖示。`app.parse_arguments` 接受多個位置參數及 `--` 分隔符；`open_startup_paths` 解析路徑、將檔案映射為父資料夾，於恢復工作階段後開啟標籤。僅依賴標準函式庫的 bootstrap 會在載入 GUI／PDF 引擎前將路徑交給目前使用者的主要執行個體，不自動搜尋；未傳參數時喚回視窗，--new-window 則略過轉交。封裝版使用 sys.executable；Python 安裝使用目前直譯器搭配 `-m rgpdf`，Windows 優先使用同環境的 pythonw.exe，不依賴 PATH 或工作目錄。
 
 Windows 在目前使用者的 `HKCU\Software\Classes` 下註冊 `Directory\shell\rgPDF`、`Directory\Background\shell\rgPDF`，以及 `SystemFileAssociations\.pdf|.doc|.docx\shell\rgPDF`，不更動預設檔案關聯，分別使用 `%1`／`%V`、資料夾項目採 Document 選取模式、背景選單不設定 MultiSelectModel，命令末尾為 `-- "<placeholder>\."`。附加點號避免磁碟／UNC 根目錄的尾端反斜線影響引號解析。檔案命令直接引用 `%1`，不附加資料夾專用的 `\.`。安裝檢查涵蓋五個動作，可修復不完整或舊版註冊。移除僅刪除這五個機碼及其 command 子機碼，SHChangeNotify 更新關聯狀態。參考 [Microsoft 快顯功能表文件](https://learn.microsoft.com/en-us/windows/win32/shell/context)。
 
@@ -106,7 +106,7 @@ macOS 僅寫入 rgPDF 自有的 `~/Library/Services/Open in rgPDF.workflow`：Co
 
 `MainWindow` 管理 QTabWidget，`FolderTab` 各自持有表單、splitter、結果模型與預覽；主視窗安裝目前頁的工具列及狀態元件，以保留各頁選項。資料夾以解析後路徑與 Windows normcase 去重，同名標籤增加可區別的上層路徑；拖放逐一開啟有效資料夾／檔案所在目錄，其他頁工作中仍可開啟。最後一頁關閉後保留空白起始頁。FolderTabState 透過 QSettings array 保存各頁條件、splitter 與匯出目的地，恢復順序與目前頁但不還原結果、密碼或自動搜尋。舊設定建立首次工作階段，並保留為最後使用的預設值；失效路徑仍顯示但停用搜尋與匯出。外觀與僅本次工作階段有效的 PDF 密碼共用。FolderTabBar 的尺寸提示保留 32 px 標籤列，開啟資料夾按鈕移至主工具列第一個位置，採標準 34×34 px 尺寸，標籤列不再放角落按鈕。
 
-共用的 `folderWorkspaceFrame` QFrame 以 1 px Mid 細框與 4 px 圓角完整包住 QTabWidget，包含標籤列與內容。框內布局 margins／spacing 均為零；中央布局保留左右 12 px、下方 8 px 留白，工具列與外框之間沒有頂端間隔，工具列也不繪製底線。QTabWidget 保持關閉 document mode，面板只繪製向上貼合 1 px 的頂端細分隔線，接續標籤底線，不另繪側框或底框。標籤頂端 margin 為零、內容最小高度為 20 px，維持 32 px 標籤列而不增加垂直空隙。選取標籤以 Base 底色搭配 2 px Highlight 下緣線，未選取時透明、移入時使用 AlternateBase，並以 1 px Midlight 下緣框線延續面板上緣，避免背景遮線。未選取標籤下方 padding 為 6 px，選取的 2 px 底線則搭配 5 px padding，維持相同高度。自訂 20×20 px 關閉按鈕以 1 px 線條繪製 6×6 px 叉號，依資料夾元件識別觸發關閉，排序後不會關錯標籤；長標題從中間省略，完整路徑保留在 tooltip。工具列使用 Window 底色；標籤上方 padding 為 5 px。工具列與圓角框共用左右各 12 px 留白，左右邊界對齊。
+共用的 `folderWorkspaceFrame` QFrame 以 1 px Mid 細框與 4 px 圓角完整包住 QTabWidget，包含標籤列與內容。框內布局 margins／spacing 均為零；中央布局保留左右 12 px、下方 8 px 留白，工具列與外框之間沒有頂端間隔，工具列也不繪製底線。QTabWidget 保持關閉 document mode，面板只繪製向上貼合 1 px 的頂端細分隔線，接續標籤底線，不另繪側框或底框。標籤頂端 margin 為零、內容最小高度為 20 px，維持 32 px 標籤列而不增加垂直空隙。選取標籤以 Base 底色搭配 2 px Highlight 下緣線，未選取時透明、移入時使用 AlternateBase，並以 1 px Midlight 下緣框線延續面板上緣，避免背景遮線。未選取標籤下方 padding 為 6 px，選取的 2 px 底線則搭配 5 px padding，維持相同高度。自訂 20×20 px 關閉按鈕以 1 px 線條繪製 6×6 px 叉號，依資料夾元件識別觸發關閉，排序後不會關錯標籤；長標題從中間省略，完整路徑保留在 tooltip。工具列使用 Window 底色；標籤上方 padding 為 5 px。內容圓角框維持左右各 12 px 留白；Windows 標題列橫跨整個客戶區，其他平台工具列維持與內容對齊。
 
 設定使用 `QSettings("rgpdf", "rgpdf")`：
 
@@ -131,7 +131,7 @@ macOS 僅寫入 rgPDF 自有的 `~/Library/Services/Open in rgPDF.workflow`：Co
 | `window/main_splitter` | 左側／預覽比例 |
 | `window/result_splitter` | 檔案／命中項目比例 |
 
-主檔名篩選與搜尋樣式的說明圖示在各自輸入欄位左側垂直對齊，並共用 rich-text 說明彈窗，提供中英文語法說明與範例。PDF 標誌以 `QSvgRenderer` 繪製隨套件附帶的 Adobe Acrobat SVG，PDF 與 Word 單獨模式共用 16×16 px 尺寸，組合模式兩者皆為 14×14 px，將 PDF 放在左上、W 放在右下並局部交疊，保留標誌主體可辨識性；兩平台封裝均包含此 SVG，來源記錄於第三方聲明。圖示描邊共用 `SettingsButton.STROKE_WIDTH`，統一為 1 邏輯像素；品牌標誌保留原始向量圖形。各窗格操作按鈕共用 34×34 px 尺寸、4 px 內距與 4 px 元件間距；圓形色票保留 28×28 px 尺寸。`SettingsToolBar` 在 Qt 的 polish、show 與 style-change 事件後重新套用共用間距與四邊各 4 px 留白。工具列高度維持 42 px（34 px 按鈕加上、下各 4 px），切換主題後也不改變。工具列的不對稱圖示以小幅垂直位移校正可見中心，與語言及配色圖示水平對齊。語言與主題按鈕各自循環三種模式；狀態按鈕啟用時沿用滑鼠移入的 `palette(midlight)` 底色，不繪製外框；背景共用 `SettingsButton.CORNER_RADIUS` 的 8 px 圓角。深色模式採初號機風格的深紫底色、螢光綠啟用圖示、綠底深色選取文字，以及橘色焦點／連結；淺色模式保留中性的啟用樣式。螢光筆顏色按鈕以置中的 16×16 px 單一色塊顯示所選顏色，瀏覽與遞迴資料夾圖示使用無填色的主題單色線條，前後資料夾共用 14×10 px 輪廓、錯位 6×6 px，前方以裁切遮住後方線條；色彩面板提供常用色與原生 `QColorDialog`。
+主檔名篩選與搜尋樣式的說明圖示在各自輸入欄位左側垂直對齊，並共用 rich-text 說明彈窗，提供中英文語法說明與範例。PDF 標誌以 `QSvgRenderer` 繪製隨套件附帶的 Adobe Acrobat SVG，PDF 與 Word 單獨模式共用 16×16 px 尺寸，組合模式兩者皆為 14×14 px，將 PDF 放在左上、W 放在右下並局部交疊，保留標誌主體可辨識性；兩平台封裝均包含此 SVG，來源記錄於第三方聲明。圖示描邊共用 `SettingsButton.STROKE_WIDTH`，統一為 1 邏輯像素；品牌標誌保留原始向量圖形。各窗格操作按鈕共用 34×34 px 尺寸、4 px 內距與 4 px 元件間距；圓形色票保留 28×28 px 尺寸。`SettingsToolBar` 在 Qt 的 polish、show 與 style-change 事件後重新套用共用間距與四邊各 4 px 留白。macOS／Linux 工具列高 42 px；Windows 的整合標題列高 42 px，34 px 工具鈕在其中垂直置中，切換主題後尺寸不變。工具列的不對稱圖示以小幅垂直位移校正可見中心，與語言及配色圖示水平對齊。語言與主題按鈕各自循環三種模式；狀態按鈕啟用時沿用滑鼠移入的 `palette(midlight)` 底色，不繪製外框；背景共用 `SettingsButton.CORNER_RADIUS` 的 8 px 圓角。深色模式採初號機風格的深紫底色、螢光綠啟用圖示、綠底深色選取文字，以及橘色焦點／連結；淺色模式保留中性的啟用樣式。螢光筆顏色按鈕以置中的 16×16 px 單一色塊顯示所選顏色，瀏覽與遞迴資料夾圖示使用無填色的主題單色線條，前後資料夾共用 14×10 px 輪廓、錯位 6×6 px，前方以裁切遮住後方線條；色彩面板提供常用色與原生 `QColorDialog`。
 
 說明圖示圓框使用 16×16 邏輯像素外緣，經 QPainter.deviceTransform 對齊裝置像素邊界，以奇偶填色環維持共用的 1 邏輯像素粗細與抗鋸齒，避免整數中心描邊的圓框在軸向邊緣過度模糊；同時支援高 DPI 的重新導向圖示輸出。
 
@@ -178,8 +178,20 @@ uv build
 
 安裝文件必須使用 PyPI 的最新發布版本或會移動的 `latest` 原始碼標籤，不得寫死版本標籤；不可變版本標籤則保留給可重現的原始碼 checkout 與發布歷程。PyPI 專案必須信任儲存庫 `codemee/rgpdf`、工作流程 `publish-pypi.yml` 與 environment `pypi`，GitHub 不保存長效上傳 token。
 
-草稿工具 `scripts/release.py` 會將版本標籤固定在受測提交，並在雙語說明記錄 SHA；重試僅能接續同一 SHA 的自有草稿，不覆寫已發布版本。公開前要求十個預期附件完整、非空且上傳完成。工作失敗時保留未公開草稿。僅後續 PyPI 需要的 wheel／sdist 經 Actions artifact 傳遞，停用重複壓縮；原生發布檔與對應來源包直接上傳草稿。
+草稿工具 `scripts/release.py` 會將版本標籤固定在受測提交，並在雙語說明記錄 SHA；重試僅能接續同一 SHA 的自有草稿，不覆寫已發布版本。依標籤查詢已發布版本沒有結果時，會改用已驗證身分的分頁 Release 清單尋找草稿。公開前要求十個預期附件完整、非空且上傳完成。工作失敗時保留未公開草稿。僅後續 PyPI 需要的 wheel／sdist 經 Actions artifact 傳遞，停用重複壓縮；原生發布檔與對應來源包直接上傳草稿。
 
 `scripts/package_third_party_sources.py --cache-dir ...` 每次先驗證鎖定的原生相依版本。快取 tar 不解壓到磁碟，而是串流檢查成員清單、一般檔案類型、上游固定 SHA-256 及完整的清單／README 內容；不符便重新下載驗證並重建。穩定的快取包複製為各版檔名，再產生外層校驗碼。CI key 使用來源清單及打包腳本，不包含應用程式版本。`.github/workflows/source-cache.yml` 僅在這些輸入變更（或手動觸發）時預熱主分支快取，讓不同版本標籤能重用；首次快取未就緒時仍可能下載。此快取只在 GitHub runner，與應用程式快取無關。
 
 macOS 改由 `scripts/test_macos_startup.py` 限時等待 GUI 事件迴圈發出的選用 `gui-ready` 追蹤，再驗證檔案轉交不載入大型模組，取代固定等待八秒。只有 smoke test 設定 `RGPDF_STARTUP_TRACE` 時才寫追蹤檔；Windows 保留解壓後 ZIP 的啟動與 IPC 驗證。
+
+## Windows 工具列標題列
+
+`window_chrome.py` 的 `WindowTitleBar` 僅用於 Windows，主工具列改裝進固定 42 px 的頂列，切換資料夾時僅替換其中的工具列。左側 48 px 圖示格在 (12, 9) 繪製 24×24 px 的高 DPI SVG 圖示；右側三顆控制鈕各 40×42 px、零間距及外側留白。最小化／最大化採灰色 hover，關閉採 #e81123 與白叉，按下為 #c50f1f；自繪完整矩形，不受共用工具鈕的 8 px 圓角及 1 px QSS margin 影響。原工具鈕仍為 34×34 px，垂直中心同為 21 px。視窗標題繼續供工作列及 Alt+Tab 使用。視窗控制不加入 Tab 次序，鍵盤仍可使用 Alt+Space／Alt+F4。
+
+`WindowsFrame` 由 `MainWindow.nativeEvent` 接收訊息，不替換 Qt 視窗程序，也不使用 FramelessWindowHint。WM_NCCALCSIZE 先交 DefWindowProcW 計算原生左右與下邊框，再收回標題列的上緣；最大化時加回 DPI 對應的 resize frame 與 padded border，避免內容被裁切。WM_NCHITTEST 先判斷 6 px（角落 12 px）的 DPI 縮放區，再對最大化鈕回 HTMAXBUTTON，空白工具列回 HTCAPTION，其餘回 HTCLIENT。螢幕座標以有號 16 位元解碼，再透過 ScreenToClient 與 Qt 的縮放比換成元件座標，以支援多螢幕與高 DPI。
+
+最大化鈕的非客戶區移動訊息交 DefWindowProcW 以支援 Windows 11 貼齊版面；60 ms timer 追蹤原生 hover 與按下後移出／放開，避免卡住底色。按下／放開不交系統繪製隱藏的 caption 鈕，而是排入 Windows SC_MAXIMIZE／SC_RESTORE 系統命令。該區域由 Windows 接手時，不強制顯示 Qt tooltip，以免阻擋貼齊選單。最小化與關閉按鈕有本地化 tooltip，關閉沿用既有取消工作及清理流程。應用程式圖示開啟既有 Win32 系統功能表，「關於」及原生鍵盤操作保留。
+
+測試直接以 Win32 訊息驗證客戶區上緣、原生邊框、各控制鈕與工具列的命中、最大化工作區、還原與最小化，並檢查淺／深色完整方格 hover 及切換標籤後的垂直對齊。參考 [Microsoft 的 Snap Layouts 文件](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu)及[自訂視窗框架文件](https://learn.microsoft.com/en-us/windows/win32/dwm/customframe)。
+
+右側共用工具收進 `more_button` 的非阻塞 `QMenu`／`QWidgetAction` 設定面板，沿用原有三顆 34 px 圖示按鈕及 32 px hover 底色，旁邊標籤顯示目前狀態；版本文字直接取自 `rgpdf.__version__` 並可選取複製。開啟前重新讀取整合註冊狀態，語系／配色切換會即時更新面板；Esc、點擊面板外與切換資料夾標籤均可收合。整合按鈕先收合面板再走原本註冊及訊息對話框。視窗的最小化、最大化與關閉鈕保持獨立。

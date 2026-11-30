@@ -6,6 +6,11 @@ from __future__ import annotations
 
 TRANSLATIONS: dict[str, dict[str, str]] = {
     "zh_TW": {
+        "window_menu": "視窗功能表",
+        "window_minimize": "最小化視窗",
+        "window_maximize": "最大化視窗",
+        "window_restore": "還原視窗",
+        "window_close": "關閉視窗",
         "context_title": "檔案管理員整合",
         "search_options": "搜尋選項",
         "context_unsupported": "檔案管理員整合僅支援 Windows 與 macOS",
@@ -171,6 +176,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "match_count": "{count} 筆",
     },
     "en": {
+        "window_menu": "Window menu",
+        "window_minimize": "Minimize window",
+        "window_maximize": "Maximize window",
+        "window_restore": "Restore window",
+        "window_close": "Close window",
         "context_title": "File manager integration",
         "search_options": "Search options",
         "context_unsupported": "File manager integration is available on Windows and macOS",

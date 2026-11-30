@@ -63,6 +63,13 @@ QToolBar#settingsToolbar::separator {
     width: 1px;
     margin: 7px 6px;
 }
+QMenu#settingsPanelMenu {
+    background: palette(base);
+    border: 1px solid palette(mid);
+    padding: 0;
+}
+QFrame#settingsPanelDivider { background: palette(midlight); border: 0; }
+QLabel#settingsPanelVersion { color: palette(placeholder-text); }
 QLineEdit, QTreeWidget, QScrollArea {
     border: 1px solid palette(mid);
     border-radius: 5px;
@@ -74,7 +81,7 @@ QToolButton {
     border-radius: __TOOL_BUTTON_RADIUS__;
     background: transparent;
 }
-QToolBar#settingsToolbar QToolButton, QWidget#pdfPreview QToolButton {
+QToolBar#settingsToolbar QToolButton, QWidget#pdfPreview QToolButton, QWidget#settingsPanel QToolButton {
     margin: 1px;
 }
 QToolButton:hover { background: palette(midlight); }

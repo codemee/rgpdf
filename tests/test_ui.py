@@ -77,7 +77,7 @@ def test_main_window_has_stacked_results_and_local_search_options(qtbot, monkeyp
     assert all(button.contentsMargins() == QMargins(4, 4, 4, 4) for button in settings_buttons)
     assert isinstance(window.settings_toolbar, QToolBar)
     assert window.settings_toolbar.layout().spacing() == 4
-    assert len(window.settings_toolbar.findChildren(SettingsButton)) == 7
+    assert len(window.settings_toolbar.findChildren(SettingsButton)) == 5
     toolbar_buttons = [
         widget
         for action in window.settings_toolbar.actions()
@@ -100,9 +100,7 @@ def test_main_window_has_stacked_results_and_local_search_options(qtbot, monkeyp
         window.highlight_button,
         window.cache_button,
         window.export_word_button,
-        window.context_menu_button,
-        window.language_button,
-        window.theme_button,
+        window.more_button,
     ]
     assert window.left_panel is window.main_splitter.widget(0)
     expected_alignment = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter

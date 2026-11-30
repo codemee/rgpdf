@@ -63,7 +63,12 @@ class SettingsButton(QToolButton):
         }.get(self.icon_kind, 0.0)
         painter.translate(0, vertical_offset)
 
-        if self.icon_kind in {"previous_page", "next_page"}:
+        if self.icon_kind == "more":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            for offset in (-6, 0, 6):
+                painter.drawEllipse(center + QPointF(offset, 0), 1.2, 1.2)
+        elif self.icon_kind in {"previous_page", "next_page"}:
             direction = -1 if self.icon_kind == "previous_page" else 1
             painter.translate(center)
             painter.drawPolyline([QPointF(-3 * direction, -6), QPointF(3 * direction, 0), QPointF(-3 * direction, 6)])

@@ -6,6 +6,7 @@ import pytest
 from rgpdf.main_window import MainWindow
 from rgpdf.models import SearchOptions
 from rgpdf.worker import SearchWorker
+from rgpdf import __version__
 
 
 def _window(qtbot, tmp_path):
@@ -113,15 +114,16 @@ def test_target_title_statusbar_and_right_toolbar_group(qtbot, tmp_path):
     assert not window.status_label.wordWrap()
     assert window.settings_toolbar.height() == 42
     assert window.toolbar_spacer.width() > 100
-    assert window.cache_button.geometry().right() < window.language_button.x()
-    assert window.language_button.x() < window.theme_button.x()
+    assert window.cache_button.geometry().right() < window.more_button.x()
     actions = window.settings_toolbar.actions()
-    language_index = next(i for i, action in enumerate(actions)
-                          if window.settings_toolbar.widgetForAction(action) is window.language_button)
-    assert window.settings_toolbar.widgetForAction(actions[language_index - 1]) is window.context_menu_button
-    assert actions[language_index - 2].isSeparator()
+    more_index = next(i for i, action in enumerate(actions)
+                     if window.settings_toolbar.widgetForAction(action) is window.more_button)
+    assert window.settings_toolbar.widgetForAction(actions[more_index - 1]) is window.toolbar_spacer
+    for button in (window.context_menu_button, window.language_button, window.theme_button):
+        assert not window.settings_toolbar.isAncestorOf(button)
+        assert window.settings_panel.isAncestorOf(button)
     assert window.about_action not in actions
-    assert window.settings_toolbar.width() - window.theme_button.geometry().right() <= 12
+    assert window.settings_toolbar.width() - window.more_button.geometry().right() <= 12
     window.progress_bar.setRange(0, 100)
     window.progress_bar.setValue(75)
     window.progress_bar.show()
@@ -135,8 +137,35 @@ def test_target_title_statusbar_and_right_toolbar_group(qtbot, tmp_path):
     # Native resize / DPI events may arrive after processEvents returns.
     qtbot.waitUntil(lambda: window.width() <= 900, timeout=5000)
     assert window.progress_bar.width() >= 240
-    assert window.settings_toolbar.width() - window.theme_button.geometry().right() <= 12
+    assert window.settings_toolbar.width() - window.more_button.geometry().right() <= 12
     window.language = 'zh_TW'
     window.retranslate_ui()
     assert window.search_area.title() == '搜尋標的'
+    window.close()
+
+
+def test_more_panel_version_live_preferences_escape_and_tab_switch(qtbot, tmp_path, monkeypatch):
+    monkeypatch.setattr('rgpdf.context_menu.is_installed', lambda: False)
+    window = _window(qtbot, tmp_path)
+    window._set_folder(tmp_path)
+    first = window.current_tab
+    qtbot.mouseClick(first.more_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(first.settings_menu.isVisible)
+    assert first.version_label.text() == f'rgPDF {__version__}'
+    assert first.settings_panel_title.text() == 'Settings'
+    qtbot.mouseClick(first.language_button, Qt.MouseButton.LeftButton)
+    assert first.settings_panel_labels['language'].text() == first.language_button.toolTip()
+    qtbot.mouseClick(first.theme_button, Qt.MouseButton.LeftButton)
+    assert first.settings_panel_labels['theme'].text() == first.theme_button.toolTip()
+    assert first.settings_menu.isVisible()
+    qtbot.keyClick(first.settings_menu, Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: not first.settings_menu.isVisible())
+    qtbot.mouseClick(first.more_button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(first.settings_menu.isVisible)
+    folder = tmp_path / 'next'
+    folder.mkdir()
+    second = window.open_folder(folder)
+    assert not first.settings_menu.isVisible()
+    assert second.language_preference == first.language_preference
+    assert second.theme_preference == first.theme_preference
     window.close()

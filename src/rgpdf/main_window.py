@@ -60,13 +60,28 @@ class MainWindow(QMainWindow):
         self.workspace_layout = central_layout
         central_layout.setContentsMargins(12, 0, 12, 8)
         central_layout.setSpacing(0)
+        self.title_bar = None
+        self._window_frame = None
+        if sys.platform == 'win32':
+            from rgpdf.window_chrome import WindowTitleBar, WindowsFrame
+            self.title_bar = WindowTitleBar(self)
+            self._window_frame = WindowsFrame(self, self.title_bar)
+            central_layout.setContentsMargins(0, 0, 0, 8)
+            central_layout.addWidget(self.title_bar)
         self.folder_frame = QFrame()
         self.folder_frame.setObjectName('folderWorkspaceFrame')
         frame_layout = QVBoxLayout(self.folder_frame)
         frame_layout.setContentsMargins(0, 0, 0, 0)
         frame_layout.setSpacing(0)
         frame_layout.addWidget(self.tabs)
-        central_layout.addWidget(self.folder_frame)
+        if self.title_bar is not None:
+            content = QWidget()
+            content_layout = QVBoxLayout(content)
+            content_layout.setContentsMargins(12, 0, 12, 0)
+            content_layout.addWidget(self.folder_frame)
+            central_layout.addWidget(content, 1)
+        else:
+            central_layout.addWidget(self.folder_frame)
         self.setCentralWidget(central)
         self.tabs.currentChanged.connect(self._switch_tab)
         self.tabs.tabCloseRequested.connect(self.close_tab)
@@ -224,7 +239,11 @@ class MainWindow(QMainWindow):
     def _switch_tab(self, index):
         previous = self._shown
         if previous is not None:
-            self.workspace_layout.removeWidget(previous.settings_toolbar)
+            previous.settings_menu.hide()
+            if self.title_bar is not None:
+                self.title_bar.toolbar_layout.removeWidget(previous.settings_toolbar)
+            else:
+                self.workspace_layout.removeWidget(previous.settings_toolbar)
             previous.settings_toolbar.setParent(previous)
             previous.settings_toolbar.hide()
             for widget in (previous.status_label, previous.progress_bar):
@@ -235,8 +254,11 @@ class MainWindow(QMainWindow):
         self._shown = tab
         if tab is None:
             return
-        self.workspace_layout.insertWidget(0, tab.settings_toolbar)
-        tab.settings_toolbar.show()
+        if self.title_bar is not None:
+            self.title_bar.set_toolbar(tab.settings_toolbar)
+        else:
+            self.workspace_layout.insertWidget(0, tab.settings_toolbar)
+            tab.settings_toolbar.show()
         self._refresh_context_menu_button()
         self.statusBar().addWidget(tab.status_label, 3)
         self.statusBar().addPermanentWidget(tab.progress_bar, 2)
@@ -327,6 +349,8 @@ class MainWindow(QMainWindow):
 
     def retranslate_ui(self):
         self.setWindowTitle(self.t('app_title', version=__version__))
+        if self.title_bar is not None:
+            self.title_bar.retranslate()
         self.add_folder_button.setToolTip(self.t('add_folder_tab'))
         self.about_action.setText(self.t('about_title'))
         self._refresh_context_menu_button()
@@ -433,6 +457,7 @@ class MainWindow(QMainWindow):
             tab.context_menu_button.setEnabled(supported)
             tab.context_menu_button.setToolTip(self.t(
                 f'context_{operation}_{manager}' if supported else 'context_unsupported'))
+            tab._refresh_settings_panel()
 
     def _toggle_context_menu(self):
         enabled = not context_menu.is_installed()
@@ -452,11 +477,19 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        frame = self.__dict__.get('_window_frame')
+        if frame is not None:
+            frame.refresh_frame()
         self._refresh_context_menu_button()
         if self._system_menu is not None:
             self._update_system_menu()
 
     def nativeEvent(self, event_type, message):
+        frame = self.__dict__.get('_window_frame')
+        if frame is not None and event_type in (b'windows_generic_MSG', b'windows_dispatcher_MSG'):
+            result = frame.handle(message)
+            if result is not None:
+                return True, result
         menu = getattr(self, '_system_menu', None)
         if menu is not None and event_type == b'windows_generic_MSG' and menu.is_about_message(message):
             QTimer.singleShot(0, self.about_action.trigger)
@@ -484,6 +517,9 @@ class MainWindow(QMainWindow):
 
     def changeEvent(self, event):
         super().changeEvent(event)
+        bar = self.__dict__.get('title_bar')
+        if bar is not None and event.type() == QEvent.Type.WindowStateChange:
+            bar.retranslate()
         if event.type() == QEvent.Type.LocaleChange and self.language_preference == 'system':
             self.language = self._resolved_language('system')
             self.retranslate_ui()
