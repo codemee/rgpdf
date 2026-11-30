@@ -68,6 +68,13 @@ class MainWindow(QMainWindow):
             self._window_frame = WindowsFrame(self, self.title_bar)
             central_layout.setContentsMargins(0, 0, 0, 8)
             central_layout.addWidget(self.title_bar)
+        else:
+            from rgpdf import mac_titlebar
+            if mac_titlebar.enabled():
+                mac_titlebar.prepare_window(self)
+                self.title_bar = mac_titlebar.MacTitleBar(self)
+                central_layout.setContentsMargins(0, 0, 0, 8)
+                central_layout.addWidget(self.title_bar)
         self.folder_frame = QFrame()
         self.folder_frame.setObjectName('folderWorkspaceFrame')
         frame_layout = QVBoxLayout(self.folder_frame)
@@ -140,7 +147,21 @@ class MainWindow(QMainWindow):
     def _resolved_language(preference):
         if preference in {'zh_TW', 'en'}:
             return preference
-        return 'zh_TW' if QLocale.system().name().lower().startswith('zh') else 'en'
+        names = [QLocale.system().name(), *QLocale.system().uiLanguages()]
+        if sys.platform == 'darwin' and all(name in ('C', 'c') for name in names):
+            # Qt reports the C locale when LANG/LC_* are unset (e.g. a source
+            # run); fall back to the macOS preferred-language list.
+            try:
+                result = subprocess.run(['defaults', 'read', '-g', 'AppleLanguages'],
+                                        capture_output=True, text=True, timeout=2)
+                names = [result.stdout] if result.returncode == 0 else []
+            except (OSError, subprocess.SubprocessError):
+                names = []
+        for name in names:
+            first = next((token for token in name.replace('"', ' ').replace(',', ' ').replace('(', ' ').split() if token), '')
+            if first:
+                return 'zh_TW' if first.lower().startswith('zh') else 'en'
+        return 'en'
 
     def _create_tab(self, state=None):
         tab = FolderTab(self, FolderSettings(self.settings, state))

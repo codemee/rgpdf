@@ -25,6 +25,8 @@ class FolderTabBar(QTabBar):
 class SettingsToolBar(QToolBar):
     """Keep control spacing and margins stable when Qt reapplies style metrics."""
 
+    vertical_padding = SettingsButton.PADDING
+
     def event(self, event) -> bool:
         handled = super().event(event)
         if event.type() in (
@@ -36,5 +38,5 @@ class SettingsToolBar(QToolBar):
             if layout is not None:
                 layout.setSpacing(SettingsButton.SPACING)
                 padding = SettingsButton.PADDING
-                layout.setContentsMargins(padding, padding, padding, padding)
+                layout.setContentsMargins(padding, self.vertical_padding, padding, self.vertical_padding)
         return handled

@@ -195,3 +195,7 @@ macOS 改由 `scripts/test_macos_startup.py` 限時等待 GUI 事件迴圈發出
 測試直接以 Win32 訊息驗證客戶區上緣、原生邊框、各控制鈕與工具列的命中、最大化工作區、還原與最小化，並檢查淺／深色完整方格 hover 及切換標籤後的垂直對齊。參考 [Microsoft 的 Snap Layouts 文件](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/ui/apply-snap-layout-menu)及[自訂視窗框架文件](https://learn.microsoft.com/en-us/windows/win32/dwm/customframe)。
 
 右側共用工具收進 `more_button` 的非阻塞 `QMenu`／`QWidgetAction` 設定面板，沿用原有三顆 34 px 圖示按鈕及 32 px hover 底色，旁邊標籤顯示目前狀態；版本文字直接取自 `rgpdf.__version__` 並可選取複製。開啟前重新讀取整合註冊狀態，語系／配色切換會即時更新面板；Esc、點擊面板外與切換資料夾標籤均可收合。整合按鈕先收合面板再走原本註冊及訊息對話框。視窗的最小化、最大化與關閉鈕保持獨立。
+
+## macOS 工具列標題列
+
+`mac_titlebar.py` 僅在 macOS／Cocoa 提供 `MacTitleBar`，介面與 `WindowTitleBar` 相同。保留原生標題列與紅黃綠按鈕但使其透明，Qt 內容延伸到其下：顯示前設定 `ExpandedClientAreaHint`／`NoTitleBarBackgroundHint`，並以 `ctypes`／`libobjc`（不依賴 PyObjC）為 NSWindow 加上 `FullSizeContentView`、透明標題列、隱藏標題文字，及空的 NSToolbar（`setToolbarStyle:` 用 4 unifiedCompact，2 是 Preference），讓 AppKit 排版紅黃綠按鈕，不手動移動其 frame。列高 38，左側預留 70 給紅黃綠按鈕，工具列上下內距 2，使 34 高按鈕與其置中對齊。原生全螢幕（style mask 第 14 位，每 100 ms 及狀態變更時檢查）會取消左側預留並隱藏空 NSToolbar，避免遮住 Qt 工具列。空白處按住超過拖曳距離後 `startSystemMove()`，雙按切換最大化。紅黃綠按鈕大小取決於實際執行檔的 SDK（uv 的 Python 顯示舊版小按鈕，可用 `xcrun vtool -show-build` 檢查），需以打包版實機確認。Linux 維持原生標題列。

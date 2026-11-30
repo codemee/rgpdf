@@ -4,6 +4,11 @@
 
 All notable changes are documented here. Immutable releases use `vX.Y.Z`; the moving `latest` tag points to the newest published release.
 
+## 0.1.14 — 2026-11-30
+
+- macOS now integrates the toolbar into a transparent native title bar (38 px, native traffic lights, drag and double-click maximize, fullscreen aware).
+- Fixed "Follow system" language resolving to English on macOS source runs where Qt reports the C locale.
+
 ## 0.1.13 — 2026-11-30
 
 - Pass the draft Release ID between CI jobs to avoid missing freshly created drafts in tag/list queries.

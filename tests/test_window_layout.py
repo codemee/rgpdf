@@ -1,6 +1,8 @@
 from PySide6.QtCore import QMimeData, QPoint, QPointF, QSettings, Qt, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import QApplication
+import sys
+
 import pytest
 
 from rgpdf.main_window import MainWindow
@@ -112,7 +114,7 @@ def test_target_title_statusbar_and_right_toolbar_group(qtbot, tmp_path):
     assert window.statusBar().isAncestorOf(window.progress_bar)
     assert not window.left_panel.isAncestorOf(window.status_label)
     assert not window.status_label.wordWrap()
-    assert window.settings_toolbar.height() == 42
+    assert window.settings_toolbar.height() == (38 if window.title_bar is not None and sys.platform == 'darwin' else 42)
     assert window.toolbar_spacer.width() > 100
     assert window.cache_button.geometry().right() < window.more_button.x()
     actions = window.settings_toolbar.actions()
