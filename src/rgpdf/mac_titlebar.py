@@ -21,7 +21,7 @@ _UNIFIED_COMPACT = 4
 _FULL_SIZE_CONTENT_VIEW = 1 << 15
 _FULLSCREEN = 1 << 14
 BAR_HEIGHT = 38
-LEFT_INSET = 70  # Traffic lights end near x=70 after the window margin.
+LEFT_INSET = 80  # Traffic lights end near x=70; leaves a ~14 px gap before the first button.
 VERTICAL_PADDING = 2  # Centers 34 px buttons in the 38 px compact title bar.
 
 

@@ -4,6 +4,10 @@
 
 All notable changes are documented here. Immutable releases use `vX.Y.Z`; the moving `latest` tag points to the newest published release.
 
+## 0.1.16 — 2026-11-30
+
+- Widened the macOS title bar's left inset to 80 px so the first toolbar button no longer crowds the green traffic light.
+
 ## 0.1.15 — 2026-11-30
 
 - Packaged macOS App restores the PyInstaller bootloader's SDK version (26+) so traffic lights match the system size; CI prints the executable's SDK.
