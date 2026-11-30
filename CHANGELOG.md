@@ -4,6 +4,10 @@
 
 All notable changes are documented here. Immutable releases use `vX.Y.Z`; the moving `latest` tag points to the newest published release.
 
+## 0.1.15 — 2026-11-30
+
+- Packaged macOS App restores the PyInstaller bootloader's SDK version (26+) so traffic lights match the system size; CI prints the executable's SDK.
+
 ## 0.1.14 — 2026-11-30
 
 - macOS now integrates the toolbar into a transparent native title bar (38 px, native traffic lights, drag and double-click maximize, fullscreen aware).

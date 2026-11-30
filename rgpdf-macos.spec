@@ -22,7 +22,8 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[str(project_root / "scripts" / "pyi_rth_defer_qt.py")],
-    excludes=[],
+    # The app uses Qt, not Tk; excluding Tk makes the SDK restore below safe.
+    excludes=["tkinter"],
     noarchive=False,
     optimize=1,
 )
@@ -44,6 +45,15 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
 )
+# PyInstaller rewrites the executable's SDK to Python's (uv's is 14.2/15.0),
+# which makes macOS 26 draw the old small traffic lights. Restore the
+# bootloader's SDK and re-sign; never claim 26 if the bootloader is older.
+from PyInstaller.utils import osx as osxutils
+
+bootloader_sdk = osxutils.get_macos_sdk_version(exe._bootloader_file("run", ""))
+if bootloader_sdk >= (26, 0, 0):
+    osxutils.set_macos_sdk_version(exe.name, *bootloader_sdk)
+    osxutils.sign_binary(exe.name, exe.codesign_identity, exe.entitlements_file)
 bundle_files = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="rgpdf")
 app = BUNDLE(
     bundle_files,

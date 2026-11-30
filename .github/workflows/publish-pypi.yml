@@ -108,6 +108,8 @@ jobs:
         run: uv run --frozen pytest
       - name: Build App
         run: ./scripts/build-macos.sh
+      - name: Show App SDK version
+        run: xcrun vtool -show-build dist/rgpdf.app/Contents/MacOS/rgpdf
       - name: Smoke test App
         run: uv run --frozen python scripts/test_macos_startup.py dist/rgpdf.app/Contents/MacOS/rgpdf
       - name: Verify and package App as DMG
