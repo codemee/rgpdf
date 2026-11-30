@@ -97,4 +97,4 @@ exe = EXE(
     icon=str(project_root / "build-assets" / "rgpdf.ico"),
     version=version_info,
 )
-bundle_files = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="rgpdf")
+bundle_files = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="rgPDF")

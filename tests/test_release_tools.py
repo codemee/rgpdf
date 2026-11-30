@@ -150,7 +150,7 @@ def test_cached_sources_reject_bad_members(source_project, tmp_path, kind):
 @pytest.fixture
 def release(monkeypatch):
     value = releases.Release('owner/repo', 'v1.0.0', 'a' * 40)
-    data = {'draft': True, 'body': value.marker, 'assets': []}
+    data = {'id': 123, 'tag_name': value.tag, 'draft': True, 'body': value.marker, 'assets': []}
     calls = []
     monkeypatch.setattr(value, 'verify_tag', lambda: None)
     monkeypatch.setattr(value, 'api', lambda path, **k: [] if path.startswith('releases?') else data)
@@ -207,15 +207,18 @@ def test_prepare_creates_bilingual_draft_and_resumes_only_that_commit(tmp_path, 
     def gh(*args, **kwargs):
         nonlocal data
         calls.append(args)
-        if args[:2] == ('release', 'create'):
-            notes = Path(args[-1]).read_text(encoding='utf-8')
+        if args[:2] == ('api', 'repos/owner/repo/releases'):
+            payload = json.loads(Path(args[-1]).read_text(encoding='utf-8'))
+            notes = payload['body']
             assert '繁體中文' in notes and 'English' in notes and value.marker in notes
-            assert '--draft' in args and '--verify-tag' in args
-            data = {'draft': True, 'body': notes}
+            assert payload['draft'] and payload['target_commitish'] == value.sha
+            assert payload['tag_name'] == value.tag
+            data = {'id': 123, 'tag_name': value.tag, 'draft': True, 'body': notes}
+            return json.dumps(data)
     monkeypatch.setattr(value, 'gh', gh)
+    assert value.prepare(tmp_path) == 123
     value.prepare(tmp_path)
-    value.prepare(tmp_path)
-    assert len([call for call in calls if call[:2] == ('release', 'create')]) == 1
+    assert len([call for call in calls if call[:2] == ('api', 'repos/owner/repo/releases')]) == 1
     assert len([call for call in calls if call[:2] == ('release', 'upload')]) == 2
     data['draft'] = False
     with pytest.raises(ValueError, match='already published'):
@@ -224,7 +227,7 @@ def test_prepare_creates_bilingual_draft_and_resumes_only_that_commit(tmp_path, 
 
 def test_draft_lookup_falls_back_to_paginated_release_listing(monkeypatch):
     value = releases.Release('owner/repo', 'v1.0.0', 'a' * 40)
-    draft = {'tag_name': value.tag, 'draft': True, 'body': value.marker}
+    draft = {'id': 123, 'tag_name': value.tag, 'draft': True, 'body': value.marker}
     def api(path, **kwargs):
         if path.startswith('releases/tags/'):
             return None
@@ -233,6 +236,19 @@ def test_draft_lookup_falls_back_to_paginated_release_listing(monkeypatch):
         return [draft]
     monkeypatch.setattr(value, 'api', api)
     assert value.current() is draft
+
+
+def test_explicit_release_id_bypasses_stale_listings_and_checks_tag(monkeypatch):
+    value = releases.Release('owner/repo', 'v1.0.0', 'a' * 40, 123)
+    draft = {'id': 123, 'tag_name': value.tag, 'draft': True, 'body': value.marker}
+    def api(path, **kwargs):
+        assert path == 'releases/123'
+        return draft
+    monkeypatch.setattr(value, 'api', api)
+    assert value.current() is draft
+    draft['tag_name'] = 'v2.0.0'
+    with pytest.raises(ValueError, match='commit/tag'):
+        value.current()
 
 
 def test_startup_waits_for_gui_not_just_primary_process(tmp_path):

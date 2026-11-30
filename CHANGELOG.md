@@ -4,9 +4,11 @@
 
 All notable changes are documented here. Immutable releases use `vX.Y.Z`; the moving `latest` tag points to the newest published release.
 
-## 0.1.12 — 2026-11-30
+## 0.1.13 — 2026-11-30
 
-- Fixed draft lookup through authenticated release listings and changed README links/images to absolute release URLs for PyPI.
+- Pass the draft Release ID between CI jobs to avoid missing freshly created drafts in tag/list queries.
+- Named the Windows ZIP's application folder `rgPDF`; the executable remains `rgpdf.exe`.
+- Changed README links/images to absolute release URLs for PyPI.
 - Collapsed integration, language and theme into a … Settings panel with live state labels and a selectable version footer.
 - Replaced the Windows native caption with a 42 px toolbar title bar: 24 px app icon with 9 px vertical padding, full-cell caption-button hover states, native border resizing, toolbar dragging, system menu access and maximize-button Snap hit testing. Other platforms retain native captions.
 - Reuse local full-test passes only for matching code/environment fingerprints; keep independent full Windows/macOS release tests.

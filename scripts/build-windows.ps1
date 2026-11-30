@@ -16,7 +16,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $version = & $Python -c 'from rgpdf import __version__; print(__version__)'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $filename = "rgpdf-$version-windows-x86_64.zip"
-Compress-Archive -LiteralPath dist\rgpdf -DestinationPath "dist\$filename" -Force
+Compress-Archive -LiteralPath dist\rgPDF -DestinationPath "dist\$filename" -Force
 $hash = (Get-FileHash "dist\$filename" -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  $filename" | Set-Content "dist\$filename.sha256" -Encoding ascii
-Write-Host "Built dist\$filename; extract and run rgpdf\rgpdf.exe"
+Write-Host "Built dist\$filename; extract and run rgPDF\rgpdf.exe"

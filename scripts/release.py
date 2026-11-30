@@ -21,12 +21,15 @@ def expected_assets(version: str) -> set[str]:
 
 
 class Release:
-    def __init__(self, repo: str, tag: str, sha: str):
+    def __init__(self, repo: str, tag: str, sha: str, release_id: int | None = None):
         if not re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
             raise ValueError('Expected owner/repository')
         if not re.fullmatch(r'v\d+\.\d+\.\d+', tag) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', sha):
             raise ValueError('Expected a version tag and full commit SHA')
         self.repo, self.tag, self.sha = repo, tag, sha
+        if release_id is not None and release_id <= 0:
+            raise ValueError('Expected a positive release ID')
+        self.release_id = release_id
         self.version = tag[1:]
         self.marker = f'<!-- rgpdf-release-sha:{sha} -->'
 
@@ -56,7 +59,8 @@ class Release:
         raise ValueError('Could not resolve the version tag to a commit')
 
     def current(self, *, missing_ok=False):
-        release = self.api(f'releases/tags/{self.tag}', missing_ok=True)
+        release = (self.api(f'releases/{self.release_id}') if self.release_id is not None
+                   else self.api(f'releases/tags/{self.tag}', missing_ok=True))
         # The tag endpoint is for published releases. Authenticated listings
         # also include drafts, including the one created by prepare().
         page = 1
@@ -68,8 +72,10 @@ class Release:
             page += 1
         if release is None and not missing_ok:
             raise ValueError(f'Release {self.tag} was not found')
-        if release is not None and self.marker not in (release.get('body') or ''):
-            raise ValueError('Refusing to change a release not prepared for this commit')
+        if release is not None:
+            if release['tag_name'] != self.tag or self.marker not in (release.get('body') or ''):
+                raise ValueError('Refusing to change a release not prepared for this commit/tag')
+            self.release_id = release['id']
         return release
 
     def require_draft(self):
@@ -96,11 +102,15 @@ class Release:
                 parts.append(f'### {label}\n\n{section[1].strip()}')
             notes = '\n\n'.join(parts) + '\n\n' + self.marker + '\n'
             with tempfile.TemporaryDirectory(prefix='rgpdf-release-notes-') as directory:
-                path = Path(directory) / 'notes.md'
-                path.write_text(notes, encoding='utf-8')
-                self.gh('release', 'create', self.tag, '--draft', '--verify-tag', '--target', self.sha,
-                        '--title', f'rgPDF {self.version}', '--notes-file', str(path))
+                path = Path(directory) / 'release.json'
+                path.write_text(json.dumps({'tag_name': self.tag, 'target_commitish': self.sha,
+                                           'name': f'rgPDF {self.version}', 'body': notes,
+                                           'draft': True}), encoding='utf-8')
+                created = json.loads(self.gh('api', f'repos/{self.repo}/releases',
+                                             '--method', 'POST', '--input', str(path)))
+                self.release_id = created['id']
         self.upload([root / 'LICENSE', root / 'THIRD-PARTY-NOTICES.md'])
+        return self.release_id
 
     def upload(self, files: list[Path]):
         self.require_draft()
@@ -130,13 +140,17 @@ def main(argv=None):
     parser.add_argument('--repo', default=os.environ.get('GITHUB_REPOSITORY'))
     parser.add_argument('--tag', required=True)
     parser.add_argument('--sha', required=True)
+    parser.add_argument('--release-id', type=int)
     parser.add_argument('--files', nargs='+', type=Path)
     args = parser.parse_args(argv)
     if not args.repo:
         parser.error('--repo or GITHUB_REPOSITORY is required')
-    release = Release(args.repo, args.tag, args.sha)
+    release = Release(args.repo, args.tag, args.sha, args.release_id)
     if args.operation == 'prepare':
-        release.prepare(Path(__file__).resolve().parents[1])
+        release_id = release.prepare(Path(__file__).resolve().parents[1])
+        if output := os.environ.get('GITHUB_OUTPUT'):
+            with open(output, 'a', encoding='utf-8') as stream:
+                print(f'release_id={release_id}', file=stream)
     elif args.operation == 'upload':
         release.upload(args.files or [])
     else:

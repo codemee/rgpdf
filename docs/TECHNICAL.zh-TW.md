@@ -141,7 +141,7 @@ README 圖示由 `uv run python scripts/generate_toolbar_icons.py` 匯出：淺�
 
 ## 測試與封裝
 
-Windows spec 使用 PyInstaller `COLLECT`（onedir），有版本編號的 ZIP 內包含 `rgpdf.exe` 與相鄰的 `_internal` 相依檔案。啟動時不解壓縮內嵌執行環境，也不另建持久的執行環境快取。macOS 保留資料夾形式的 App bundle。自訂 runtime hook 將 PyInstaller 的 QtCore 資源註冊延後至確定需要 GUI 時，原有 plugin 環境設定照常執行。
+Windows spec 使用 PyInstaller `COLLECT`（onedir），有版本編號的 ZIP 以 `rgPDF` 為最外層資料夾，內含 `rgpdf.exe` 與相鄰的 `_internal` 相依檔案；壓縮步驟與解壓縮後的啟動檢查均使用這個大小寫一致的資料夾名稱。啟動時不解壓縮內嵌執行環境，也不另建持久的執行環境快取。macOS 保留資料夾形式的 App bundle。自訂 runtime hook 將 PyInstaller 的 QtCore 資源註冊延後至確定需要 GUI 時，原有 plugin 環境設定照常執行。
 
 `bootstrap.py` 最先呼叫 `freeze_support`，讓封裝版 PDF 子程序略過 GUI IPC，再由 `cli.py` 解析參數。`instance.py` 在匯入 `app.py`、讀取設定及清理 Word 快取前，啟動有容量上限的 JSON 佇列。Windows 使用具名管線；POSIX 使用目前使用者擁有、權限為 0600 的 Unix socket，以及暫存目錄中的鎖定檔，避免同時啟動並回收過時 socket。不接受 pickle。並行首次啟動只選出一個主要執行個體；後續程序以有時限的連線／重試交付路徑，在佇列接受後離開，此時 GUI 可能尚未實際處理。關閉時停止接受。Qt timer 在 GUI 執行緒取出要求，重用資料夾標籤、還原並喚回視窗；Windows 傳送端同時授予前景權限。路徑解析及檔案系統檢查在轉交後執行，不在輕量傳送端進行。`--new-window` 建立不占用主要 IPC 端點的獨立視窗。
 
@@ -178,7 +178,7 @@ uv build
 
 安裝文件必須使用 PyPI 的最新發布版本或會移動的 `latest` 原始碼標籤，不得寫死版本標籤；不可變版本標籤則保留給可重現的原始碼 checkout 與發布歷程。PyPI 專案必須信任儲存庫 `codemee/rgpdf`、工作流程 `publish-pypi.yml` 與 environment `pypi`，GitHub 不保存長效上傳 token。
 
-草稿工具 `scripts/release.py` 會將版本標籤固定在受測提交，並在雙語說明記錄 SHA；重試僅能接續同一 SHA 的自有草稿，不覆寫已發布版本。依標籤查詢已發布版本沒有結果時，會改用已驗證身分的分頁 Release 清單尋找草稿。公開前要求十個預期附件完整、非空且上傳完成。工作失敗時保留未公開草稿。僅後續 PyPI 需要的 wheel／sdist 經 Actions artifact 傳遞，停用重複壓縮；原生發布檔與對應來源包直接上傳草稿。
+草稿工具 `scripts/release.py` 會將版本標籤固定在受測提交，並在雙語說明記錄 SHA；重試僅能接續同一 SHA 的自有草稿，不覆寫已發布版本。透過 REST 建立草稿後，prepare 將回傳的數字 Release ID 寫入 GITHUB_OUTPUT，後續 CI 工作以 --release-id 傳入。直接依 ID 讀取並檢查標籤與提交記號，不依賴新草稿立即出現在標籤／清單查詢。手動執行未指定 ID 時仍保留已驗證身分的分頁查詢。公開前要求十個預期附件完整、非空且上傳完成。工作失敗時保留未公開草稿。僅後續 PyPI 需要的 wheel／sdist 經 Actions artifact 傳遞，停用重複壓縮；原生發布檔與對應來源包直接上傳草稿。
 
 `scripts/package_third_party_sources.py --cache-dir ...` 每次先驗證鎖定的原生相依版本。快取 tar 不解壓到磁碟，而是串流檢查成員清單、一般檔案類型、上游固定 SHA-256 及完整的清單／README 內容；不符便重新下載驗證並重建。穩定的快取包複製為各版檔名，再產生外層校驗碼。CI key 使用來源清單及打包腳本，不包含應用程式版本。`.github/workflows/source-cache.yml` 僅在這些輸入變更（或手動觸發）時預熱主分支快取，讓不同版本標籤能重用；首次快取未就緒時仍可能下載。此快取只在 GitHub runner，與應用程式快取無關。
 

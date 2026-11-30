@@ -44,12 +44,15 @@ jobs:
   prepare-release:
     name: Prepare draft Release
     needs: validate
+    outputs:
+      release_id: ${{ steps.draft.outputs.release_id }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      - name: Create or resume the draft for this commit
+      - id: draft
+        name: Create or resume the draft for this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/release.py prepare --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA"
@@ -77,13 +80,14 @@ jobs:
         run: |
           $expanded = Join-Path $env:RUNNER_TEMP 'rgpdf-release-smoke'
           Expand-Archive -LiteralPath "dist\rgpdf-${{ needs.validate.outputs.version }}-windows-x86_64.zip" -DestinationPath $expanded
-          ./scripts/test-windows-startup.ps1 -Binary (Join-Path $expanded 'rgpdf\rgpdf.exe')
+          if ((Get-Item -LiteralPath (Join-Path $expanded 'rgPDF')).Name -cne 'rgPDF') { throw 'ZIP application folder must be named rgPDF' }
+          ./scripts/test-windows-startup.ps1 -Binary (Join-Path $expanded 'rgPDF\rgpdf.exe')
       - name: Upload Windows assets directly to the draft
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          .venv/Scripts/python.exe scripts/release.py upload --tag $env:GITHUB_REF_NAME --sha $env:GITHUB_SHA --files "dist/rgpdf-${{ needs.validate.outputs.version }}-windows-x86_64.zip" "dist/rgpdf-${{ needs.validate.outputs.version }}-windows-x86_64.zip.sha256"
+          .venv/Scripts/python.exe scripts/release.py upload --release-id "${{ needs.prepare-release.outputs.release_id }}" --tag $env:GITHUB_REF_NAME --sha $env:GITHUB_SHA --files "dist/rgpdf-${{ needs.validate.outputs.version }}-windows-x86_64.zip" "dist/rgpdf-${{ needs.validate.outputs.version }}-windows-x86_64.zip.sha256"
 
   build-macos:
     name: Build macOS arm64
@@ -119,7 +123,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          .venv/bin/python scripts/release.py upload --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA" --files "dist/rgpdf-${{ needs.validate.outputs.version }}-macos-arm64.dmg" "dist/rgpdf-${{ needs.validate.outputs.version }}-macos-arm64.dmg.sha256"
+          .venv/bin/python scripts/release.py upload --release-id "${{ needs.prepare-release.outputs.release_id }}" --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA" --files "dist/rgpdf-${{ needs.validate.outputs.version }}-macos-arm64.dmg" "dist/rgpdf-${{ needs.validate.outputs.version }}-macos-arm64.dmg.sha256"
 
   package-python:
     name: Build Python and source distributions
@@ -146,7 +150,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python scripts/release.py upload --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA" --files "dist/rgpdf-${{ needs.validate.outputs.version }}-source.tar.gz" "dist/rgpdf-${{ needs.validate.outputs.version }}-source.tar.gz.sha256"
+          python scripts/release.py upload --release-id "${{ needs.prepare-release.outputs.release_id }}" --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA" --files "dist/rgpdf-${{ needs.validate.outputs.version }}-source.tar.gz" "dist/rgpdf-${{ needs.validate.outputs.version }}-source.tar.gz.sha256"
       - uses: actions/upload-artifact@v7
         with:
           name: python-distributions
@@ -178,7 +182,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python scripts/release.py upload --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA" --files "dist/rgpdf-${{ needs.validate.outputs.version }}-third-party-sources.tar.gz" "dist/rgpdf-${{ needs.validate.outputs.version }}-third-party-sources.tar.gz.sha256"
+          python scripts/release.py upload --release-id "${{ needs.prepare-release.outputs.release_id }}" --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA" --files "dist/rgpdf-${{ needs.validate.outputs.version }}-third-party-sources.tar.gz" "dist/rgpdf-${{ needs.validate.outputs.version }}-third-party-sources.tar.gz.sha256"
 
   release:
     name: Publish GitHub Release
@@ -192,7 +196,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python scripts/release.py publish --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA"
+          python scripts/release.py publish --release-id "${{ needs.prepare-release.outputs.release_id }}" --tag "$GITHUB_REF_NAME" --sha "$GITHUB_SHA"
 
   publish-pypi:
     name: Publish to PyPI
