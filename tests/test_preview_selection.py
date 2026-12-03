@@ -141,7 +141,7 @@ def test_copy_whole_page_png(qtbot, tmp_path, clipboard, encrypted):
     if encrypted:
         passwords.remember(path, 'secret')
     preview = _preview(qtbot, path, passwords)
-    assert len(preview.toolbar_separators) == 2
+    assert preview.status_controls.layout().indexOf(preview.zoom_in_button) >= 0
     preview._change_zoom(2)
     assert not preview.copy_page_button.isEnabled()
     qtbot.waitUntil(lambda: not preview._workers)
@@ -314,3 +314,42 @@ def test_context_menu_copies_selection(qtbot, tmp_path):
     QApplication.sendEvent(label, event)
     qtbot.waitUntil(lambda: QApplication.clipboard().text() == 'world', timeout=3000)
     preview.close()
+
+
+def test_spread_layouts_compose_pages_and_navigate(qtbot, tmp_path):
+    from rgpdf.preview import PreviewRenderWorker, spread_neighbor, spread_slots, spread_start
+
+    path = tmp_path / 'five.pdf'
+    with fitz.open() as document:
+        for number in range(5):
+            document.new_page(width=100, height=200).insert_text((10, 50), f'p{number}')
+        document.save(path)
+    match = TextMatch('p', 'p', 0, 1, 0, 0, ())
+    assert spread_slots(3, 5, 'single') == [(3, 0)]
+    assert spread_slots(1, 5, 'spread') == [(0, 0), (1, 1)]
+    assert spread_slots(4, 5, 'spread') == [(4, 0)]
+    assert spread_slots(0, 5, 'cover') == [(0, 1)]
+    assert spread_slots(2, 5, 'cover') == [(1, 0), (2, 1)]
+    assert [spread_start(i, 'cover') for i in range(5)] == [0, 1, 1, 3, 3]
+    assert spread_neighbor(0, 1, 'cover') == 1 and spread_neighbor(3, -1, 'cover') == 1
+    assert spread_neighbor(1, -1, 'cover') == 0 and spread_neighbor(0, 1, 'spread') == 2
+
+    def render(mode, index):
+        results = []
+        worker = PreviewRenderWorker(1, path, index, match, 1.0, False, False, 800, 600, '#ffe128', layout_mode=mode)
+        worker.signals.finished.connect(lambda *args: results.append(args))
+        worker.run()
+        return results[0]
+
+    _, single, count, _, single_text = render('single', 2)
+    assert (single.width(), single.height(), count) == (100, 200, 5)
+    _, spread, _, _, spread_text = render('spread', 2)
+    assert (spread.width(), spread.height()) == (200, 200)
+    assert 'p2' in spread_text.text and 'p3' in spread_text.text
+    left_x = min(g.rectangle[0] for g in spread_text.glyphs[:2])
+    right_x = min(g.rectangle[0] for g in spread_text.glyphs[-2:])
+    assert right_x - left_x == pytest.approx(100)
+    _, cover, _, _, cover_text = render('cover', 0)
+    assert (cover.width(), cover.height()) == (200, 200)
+    assert 'p0' in cover_text.text and 'p1' not in cover_text.text
+    assert min(g.rectangle[0] for g in cover_text.glyphs) >= 100  # Cover sits in the right slot.

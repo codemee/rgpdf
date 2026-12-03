@@ -9,12 +9,13 @@ import math
 
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPalette, QPen
-from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QToolBar, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QSizePolicy, QTabBar, QToolBar, QVBoxLayout, QWidget
 
 ICON_SIZE = 24
 ICON_PADDING = 9
 BAR_HEIGHT = ICON_SIZE + ICON_PADDING * 2
 CAPTION_WIDTH = 40
+MIN_TABS_WIDTH = 220  # Tab strip width kept free before tool groups fold into the overflow panel.
 WM_NCCALCSIZE, WM_NCHITTEST = 0x83, 0x84
 WM_NCMOUSEMOVE, WM_NCMOUSELEAVE = 0xA0, 0x2A2
 WM_NCLBUTTONDOWN, WM_NCLBUTTONUP = 0xA1, 0xA2
@@ -113,6 +114,12 @@ class WindowTitleBar(QWidget):
         self.setObjectName('windowTitleBar')
         self.setFixedHeight(BAR_HEIGHT)
         self.icon_button = AppIconButton(window)
+        self.tabs_host = QWidget()
+        self.tabs_host.setObjectName('titleBarTabs')
+        self.tabs_layout = QVBoxLayout(self.tabs_host)
+        self.tabs_layout.setContentsMargins(0, 0, 0, 0)
+        self.tabs_layout.setSpacing(0)
+        self.tabs_layout.addStretch(1)
         self.toolbar_host = QWidget()
         self.toolbar_layout = QVBoxLayout(self.toolbar_host)
         self.toolbar_layout.setContentsMargins(0, 0, 0, 0)
@@ -124,13 +131,39 @@ class WindowTitleBar(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self.icon_button)
-        layout.addWidget(self.toolbar_host, 1)
+        layout.addWidget(self.tabs_host, 1)
+        layout.addWidget(self.toolbar_host)
         for button in (self.minimize_button, self.maximize_button, self.close_button):
             layout.addWidget(button)
         self.minimize_button.clicked.connect(window.showMinimized)
         self.maximize_button.clicked.connect(self.toggle_maximized)
         self.close_button.clicked.connect(window.close)
         self.icon_button.clicked.connect(self.show_system_menu)
+
+    def set_tab_bar(self, bar):
+        # Ignored width lets the strip shrink (and scroll) instead of pushing the tools out.
+        bar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.tabs_bar = bar
+        self.tabs_layout.addWidget(bar)
+
+    def update_tools(self):
+        if not self.isVisible():  # Width is meaningless before the first show.
+            return
+        tab = self.owner.current_tab
+        fit = getattr(tab, 'fit_tools', None)
+        if fit is None:
+            return
+        captions = (self.minimize_button, self.maximize_button, self.close_button)
+        free = self.width() - self.icon_button.width() - sum(button.width() for button in captions)
+        fit(max(0, free - MIN_TABS_WIDTH))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_tools()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.update_tools()
 
     def set_toolbar(self, toolbar):
         toolbar.setFixedHeight(BAR_HEIGHT)
@@ -168,7 +201,9 @@ class WindowTitleBar(QWidget):
             return False
         child = self.childAt(point)
         spacer = getattr(self.owner.current_tab, 'toolbar_spacer', None)
-        return (child is None or child in (self.toolbar_host, spacer)
+        if isinstance(child, QTabBar):
+            return child.tabAt(child.mapFrom(self, point)) < 0
+        return (child is None or child in (self.toolbar_host, self.tabs_host, spacer)
                 or isinstance(child, QToolBar) or child.inherits('QToolBarSeparator'))
 
 

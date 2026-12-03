@@ -256,3 +256,23 @@ class SelectablePageLabel(QLabel):
                 painter.drawRect(QRectF(origin.x() + x0 * self._zoom, origin.y() + y0 * self._zoom,
                                        (x1 - x0) * self._zoom, (y1 - y0) * self._zoom))
         painter.end()
+
+
+def merge_page_texts(items: list[tuple[PageText, float, float]]) -> PageText:
+    """Join page texts laid side by side; each item is (text, x, y) in PDF points."""
+    parts, glyphs, lines = [], [], []
+    offset = 0
+    for text, x, y in items:
+        if parts:
+            parts.append("\n\n")
+            offset += 2
+        shift = (x, y, x, y)
+        glyph_base = len(glyphs)
+        parts.append(text.text)
+        glyphs.extend(PageGlyph(g.start + offset, g.end + offset,
+                                tuple(a + b for a, b in zip(g.rectangle, shift))) for g in text.glyphs)
+        lines.extend(PageLine(line.start + glyph_base, line.end + glyph_base,
+                              tuple(a + b for a, b in zip(line.rectangle, shift)), line.direction)
+                     for line in text.lines)
+        offset += len(text.text)
+    return PageText("".join(parts), tuple(glyphs), tuple(lines))

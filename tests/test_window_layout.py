@@ -115,7 +115,8 @@ def test_target_title_statusbar_and_right_toolbar_group(qtbot, tmp_path):
     assert not window.left_panel.isAncestorOf(window.status_label)
     assert not window.status_label.wordWrap()
     assert window.settings_toolbar.height() == (38 if window.title_bar is not None and sys.platform == 'darwin' else 42)
-    assert window.toolbar_spacer.width() > 100
+    if not (sys.platform == 'win32' and window.title_bar is not None):
+        assert window.toolbar_spacer.width() > 100  # Windows packs the tools next to the tab strip.
     assert window.cache_button.geometry().right() < window.more_button.x()
     actions = window.settings_toolbar.actions()
     more_index = next(i for i, action in enumerate(actions)
@@ -131,7 +132,8 @@ def test_target_title_statusbar_and_right_toolbar_group(qtbot, tmp_path):
     window.progress_bar.show()
     QApplication.processEvents()
     assert window.progress_bar.width() >= 240
-    assert window.progress_bar.width() >= window.statusBar().width() * 0.35
+    available_status_width = window.statusBar().width() - window.preview.status_controls.width()
+    assert window.progress_bar.width() >= available_status_width * 0.35
     assert window.status_label.width() > window.progress_bar.width()
     window._set_status('Long status ' * 100)
     assert window.status_label.toolTip() == 'Long status ' * 100
@@ -170,4 +172,48 @@ def test_more_panel_version_live_preferences_escape_and_tab_switch(qtbot, tmp_pa
     assert not first.settings_menu.isVisible()
     assert second.language_preference == first.language_preference
     assert second.theme_preference == first.theme_preference
+    window.close()
+
+
+def test_tool_groups_fold_into_overflow_panel_and_clones_drive_originals(qtbot, tmp_path):
+    from rgpdf.buttons import SettingsButton
+
+    window = _window(qtbot, tmp_path)
+    tab = window.current_tab
+    toolbar = window.settings_toolbar
+    groups = len(tab.tool_groups)
+
+    def in_toolbar(action):
+        return action in toolbar.actions()
+
+    def folded():
+        return tab.visible_tool_groups
+
+    # Width budget: the widest layout that fits wins, later groups fold first.
+    assert abs(tab.tools_width(groups) - toolbar.sizeHint().width()) <= 4  # Separator metrics vary by theme.
+    tab.fit_tools(tab.tools_width(groups))
+    assert folded() == groups and not in_toolbar(tab.overflow_action)
+    tab.fit_tools(tab.tools_width(2) + 1)
+    assert folded() == 2 and in_toolbar(tab.overflow_action)
+    for index, (separator, actions) in enumerate(tab.tool_groups):
+        assert all(in_toolbar(a) == (index < 2) for a in actions)
+    tab.fit_tools(0)
+    assert folded() == 0 and not any(in_toolbar(a) for _, g in tab.tool_groups for a in g)
+    assert in_toolbar(tab.overflow_action) and in_toolbar(tab._more_action)
+    # Folding must not touch the buttons' own enabled state.
+    assert not tab.export_word_button.isEnabled() and tab.cache_button.isEnabled()
+
+    tab.fit_tools(tab.tools_width(1))
+    tab._show_overflow()
+    panel = tab.overflow_menu.actions()[0].defaultWidget()
+    clones = panel.findChildren(SettingsButton)
+    assert len(clones) == 4  # select, copy | trim, highlight
+    assert not next(c for c in clones if c.icon_kind == 'copy_page').isEnabled()
+    next(c for c in clones if c.icon_kind == 'highlighter').click()
+    assert tab.highlight_button.isChecked()
+    assert not tab.overflow_menu.isVisible()
+    tab.fit_tools(100000)
+    assert folded() == groups and not in_toolbar(tab.overflow_action)
+    assert [a for a in toolbar.actions() if a in tab.tool_groups[0][1]] == tab.tool_groups[0][1]
+    assert not tab.export_word_button.isEnabled() and tab.cache_button.isEnabled()
     window.close()

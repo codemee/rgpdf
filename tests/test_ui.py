@@ -31,13 +31,13 @@ def test_disabled_export_marks_remain_opaque_and_cover_overlap(qapp, qtbot, them
     enabled = render()
     button.setEnabled(False)
     muted = render()
-    word = muted.pixelColor(7, 7)
+    word = muted.pixelColor(10, 10)
     overlap = muted.pixelColor(17, 17)
-    pdf = muted.pixelColor(25, 17)
+    pdf = muted.pixelColor(23, 17)
     assert word.alpha() == overlap.alpha() == pdf.alpha() == 255
     assert overlap == pdf  # The rear blue mark must not tint the front PDF.
-    assert word.lightness() > enabled.pixelColor(7, 7).lightness()
-    assert pdf.lightness() > enabled.pixelColor(25, 17).lightness()
+    assert word.lightness() > enabled.pixelColor(10, 10).lightness()
+    assert pdf.lightness() > enabled.pixelColor(23, 17).lightness()
 
 
 def test_main_window_has_stacked_results_and_local_search_options(qtbot, monkeypatch, tmp_path) -> None:
@@ -77,7 +77,7 @@ def test_main_window_has_stacked_results_and_local_search_options(qtbot, monkeyp
     assert all(button.contentsMargins() == QMargins(4, 4, 4, 4) for button in settings_buttons)
     assert isinstance(window.settings_toolbar, QToolBar)
     assert window.settings_toolbar.layout().spacing() == 4
-    assert len(window.settings_toolbar.findChildren(SettingsButton)) == 5
+    assert len(window.settings_toolbar.findChildren(SettingsButton)) == 8
     toolbar_buttons = [
         widget
         for action in window.settings_toolbar.actions()
@@ -97,10 +97,23 @@ def test_main_window_has_stacked_results_and_local_search_options(qtbot, monkeyp
     assert all(not window.settings_toolbar.isAncestorOf(button) for button in search_buttons)
     assert toolbar_buttons == [
         window.add_folder_button,
-        window.highlight_button,
-        window.cache_button,
         window.export_word_button,
+        window.cache_button,
+        window.preview.select_text_button,
+        window.preview.copy_page_button,
+        window.preview.trim_box_button,
+        window.highlight_button,
         window.more_button,
+    ]
+    order = []
+    for action in window.settings_toolbar.actions():
+        widget = window.settings_toolbar.widgetForAction(action)
+        order.append("|" if action.isSeparator() else widget)
+    preview = window.preview
+    assert order[:3] == [window.add_folder_button, window.export_word_button, window.cache_button]
+    assert order[3:10] == [
+        "|", preview.select_text_button, preview.copy_page_button,
+        "|", preview.trim_box_button, window.highlight_button, order[9],
     ]
     assert window.left_panel is window.main_splitter.widget(0)
     expected_alignment = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -125,15 +138,14 @@ def test_main_window_has_stacked_results_and_local_search_options(qtbot, monkeyp
     action_labels = (
         (window.browse_button, "Browse…"),
         (window.search_button, "Search"),
-        (window.cancel_button, "Cancel"),
         (window.custom_color_button, "Custom color…"),
         (window.pattern_help_button, "Search pattern help"),
         (window.preview.previous_button, "Previous page"),
         (window.preview.next_button, "Next page"),
-        (window.preview.zoom_out_button, "Zoom out"),
-        (window.preview.zoom_in_button, "Zoom in"),
+        (window.preview.zoom_out_button, "Zoom out (Ctrl+-)"),
+        (window.preview.zoom_in_button, "Zoom in (Ctrl++)"),
         (window.preview.fit_button, "Fit width"),
-        (window.preview.fit_page_button, "Fit page"),
+        (window.preview.fit_page_button, "Fit page (Ctrl+0)"),
         (window.preview.trim_box_button, "Crop preview to TrimBox (source unchanged)"),
         (window.preview.select_text_button, "Select and copy text"),
         (window.preview.copy_page_button, "Copy current page as PNG"),
@@ -351,10 +363,10 @@ def test_fit_page_shows_entire_page_and_tracks_resize(qtbot, tmp_path, page_size
     preview = PdfPreview()
     qtbot.addWidget(preview)
     preview.set_language("zh_TW")
-    assert preview.fit_page_button.toolTip() == "符合頁面"
+    assert preview.fit_page_button.toolTip() == "符合頁面 (Ctrl+0)"
     assert not preview.fit_page_button.isEnabled()
     preview.set_language("en")
-    assert preview.fit_page_button.toolTip() == "Fit page"
+    assert preview.fit_page_button.toolTip() == "Fit page (Ctrl+0)"
     preview.resize(700, 650)
     preview.show()
     preview.show_match(str(path), match)

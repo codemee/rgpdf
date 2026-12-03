@@ -51,6 +51,9 @@ class PdfPasswords:
         return path.resolve(), stat.st_size, stat.st_mtime_ns
 
     def get(self, path: Path) -> str | None:
+        with self._lock:
+            if not self._values:
+                return None
         try:
             key = self._key(path)
         except OSError:

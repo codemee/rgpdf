@@ -83,15 +83,17 @@ def test_native_client_frame_hit_testing_and_caption_controls(window, qtbot):
     assert client_y == rect.top  # Native caption was removed.
     assert client_x > rect.left  # Native side resize border remains.
 
-    def hit(widget):
-        point = widget.mapTo(window, widget.rect().center())
+    def hit(widget, local=None):
+        point = widget.mapTo(window, widget.rect().center() if local is None else local)
         x, y = frame.screen_point(point)
         return api.SendMessageW(hwnd, 0x84, 0, (x & 0xFFFF) | ((y & 0xFFFF) << 16))
 
     assert hit(bar.maximize_button) == HTMAXBUTTON
     assert hit(bar.minimize_button) == hit(bar.close_button) == hit(bar.icon_button) == HTCLIENT
     assert hit(window.add_folder_button) == HTCLIENT
-    assert hit(window.toolbar_spacer) == HTCAPTION
+    tabs = bar.tabs_bar
+    assert hit(tabs, tabs.tabRect(0).center()) == HTCLIENT
+    assert hit(tabs, QPoint(tabs.width() - 6, 10)) == HTCAPTION  # Empty tab strip drags the window.
     max_point = bar.maximize_button.mapTo(window, bar.maximize_button.rect().center())
     x, y = frame.screen_point(max_point)
     position = (x & 0xFFFF) | ((y & 0xFFFF) << 16)

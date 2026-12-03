@@ -73,7 +73,7 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 
 預覽渲染工作在同一個已驗證的文件 handle 內抽取目前頁面的 `rawdict`（停用影像內容），建立不可變 `PageText`／`PageGlyph`／`PageLine`。文字保留行與區塊換行；逐字矩形透過 `page.rotation_matrix` 轉成顯示座標，命中標示亦套用相同轉換。`SelectablePageLabel` 依縮放與圖片原點將滑鼠座標還原，先找行再找字元，以方向判定選取端點。工具列使用單一「選取並複製文字」按鈕，圖示為文字橫線搭配選取游標。拖曳時僅畫半透明選取層，放開滑鼠後才自動複製；整頁全選亦自動複製，不修改 PDF。支援正反向選取、Esc 清除、Ctrl+C／⌘C 與右鍵選單。換頁、換檔與重繪會清除選取並停用舊文字層；過時 request ID 不得恢復文字層。Windows 剪貼簿暫時占用時以短間隔有限次重試，關閉或清除文件取消尚待複製的內容。
 
-預覽工具列以分隔線分成翻頁、複製及縮放三組。整頁影像複製透過 `QBuffer` 在記憶體中將完整渲染 pixmap 編碼為 PNG，以 `QMimeData` 同時提供 `image/png` 與原生圖片資料。保留目前預覽解析度與命中標示，不包含額外繪製的文字選取底色。獨立的渲染就緒狀態避免換頁或重繪期間複製到舊頁面，不依賴文字層。Windows 透過剪貼簿擁有權判定是否需要有限次定時重試；清除文件會取消待處理的圖片複製。
+PdfPreview 提供主工具列使用的 editing_controls（選取並複製文字、整頁圖片、TrimBox）及狀態列使用的 status_controls（縮放、最右側頁碼與前後頁）。MainWindow 隨目前資料夾標籤切換兩組控制項，預覽本身只容納頁面堆疊。結果清單與預覽捲動區不繪製內框。整頁影像複製透過 `QBuffer` 在記憶體中將完整渲染 pixmap 編碼為 PNG，以 `QMimeData` 同時提供 `image/png` 與原生圖片資料。保留目前預覽解析度與命中標示，不包含額外繪製的文字選取底色。獨立的渲染就緒狀態避免換頁或重繪期間複製到舊頁面，不依賴文字層。Windows 透過剪貼簿擁有權判定是否需要有限次定時重試；清除文件會取消待處理的圖片複製。
 
 取消搜尋使用 thread-safe event；父程序在等待 IPC 與文件準備時持續檢查，必要時終止 PDF 搜尋子程序。Regex 另有逾時限制，防止災難性回溯。關閉視窗時會讓待處理預覽失效，並要求取消搜尋。
 
@@ -91,9 +91,9 @@ macOS 僅寫入 rgPDF 自有的 `~/Library/Services/Open in rgPDF.workflow`：Co
 
 `PdfPreview.trim_box_button` 為各預覽獨立、預設關閉的開關，切換頁面／命中時保留，不跨啟動保存。`PreviewRenderWorker` 將 page.trimbox 與 page.cropbox 取交集，有效且非空時僅對工作執行緒專用、未存檔的文件呼叫 set_cropbox；缺少或無法使用的範圍則保留可見頁面。符合尺寸、影像與 extract_page_text 均使用裁切後頁面；命中矩形先加上舊 CropBox 原點減去新原點的位移，再乘上新旋轉矩陣，讓偏移 CropBox 與旋轉頁面的文字選取和命中標示一致。PNG 複製沿用裁切影像，文字複製僅包含保留字元；搜尋與 PDF 匯出仍使用完整文件。回歸測試涵蓋四種旋轉、偏移 CropBox、符合縮放、文字／PNG 複製、命中標示、缺少 TrimBox 的退回行為及來源位元組不變。座標處理依據 [PyMuPDF Page 文件](https://pymupdf.readthedocs.io/en/latest/page.html)。
 
-主工具列與預覽工具列按鈕保留 34×34 px 點擊範圍與置中圖示，以 QSS 四邊各 1 px margin 將移入、按下及啟用底色縮為 32×32 px，保留 8 px 圓角與原有按鈕間距。
+主工具列與狀態列按鈕保留 34×34 px 點擊範圍與置中圖示，以 QSS 四邊各 1 px margin 將移入、按下及啟用底色縮為 32×32 px，保留 8 px 圓角與原有按鈕間距。
 
-標籤與內容間的分隔線及未選取標籤底線使用 Midlight，工作區外框保留 Mid。各 FolderTab 監聽 QApplication.focusChanged，更新搜尋、檔案、命中與預覽群組的 focusWithin 屬性，由 QSS 強調目前焦點所在窗格的外框。PdfPreview 將焦點導向頁面標籤，包含捲動區空白處的點擊，並在 QScrollArea 處理按鍵前接收不含修飾鍵的 Left／Right、PageUp／PageDown；原有文字複製及全選快捷鍵保留。命中選取同時接收 currentItemChanged 與 itemClicked；show_match 在檔案、命中及頁面皆相同時略過重繪，已瀏覽別頁時則返回 start_page 並重繪，保留縮放模式。回歸測試涵蓋焦點轉移、兩組翻頁鍵、頁面邊界及重點同一筆命中。
+標籤與內容間的分隔線及未選取標籤底線使用 Midlight，工作區不繪製最外層邊框。各 FolderTab 監聽 QApplication.focusChanged，更新搜尋、檔案、命中與預覽群組的 focusWithin 屬性，由 QSS 強調目前焦點所在窗格的外框。PdfPreview 將焦點導向頁面標籤，包含捲動區空白處的點擊，並在 QScrollArea 處理按鍵前接收不含修飾鍵的 Left／Right、PageUp／PageDown；原有文字複製及全選快捷鍵保留。命中選取同時接收 currentItemChanged 與 itemClicked；show_match 在檔案、命中及頁面皆相同時略過重繪，已瀏覽別頁時則返回 start_page 並重繪，保留縮放模式。回歸測試涵蓋焦點轉移、兩組翻頁鍵、頁面邊界及重點同一筆命中。
 
 主視窗提供頂端設定工具列與資料夾標籤，每個標籤使用水平 splitter：
 
@@ -106,7 +106,13 @@ macOS 僅寫入 rgPDF 自有的 `~/Library/Services/Open in rgPDF.workflow`：Co
 
 `MainWindow` 管理 QTabWidget，`FolderTab` 各自持有表單、splitter、結果模型與預覽；主視窗安裝目前頁的工具列及狀態元件，以保留各頁選項。資料夾以解析後路徑與 Windows normcase 去重，同名標籤增加可區別的上層路徑；拖放逐一開啟有效資料夾／檔案所在目錄，其他頁工作中仍可開啟。最後一頁關閉後保留空白起始頁。FolderTabState 透過 QSettings array 保存各頁條件、splitter 與匯出目的地，恢復順序與目前頁但不還原結果、密碼或自動搜尋。舊設定建立首次工作階段，並保留為最後使用的預設值；失效路徑仍顯示但停用搜尋與匯出。外觀與僅本次工作階段有效的 PDF 密碼共用。FolderTabBar 的尺寸提示保留 32 px 標籤列，開啟資料夾按鈕移至主工具列第一個位置，採標準 34×34 px 尺寸，標籤列不再放角落按鈕。
 
-共用的 `folderWorkspaceFrame` QFrame 以 1 px Mid 細框與 4 px 圓角完整包住 QTabWidget，包含標籤列與內容。框內布局 margins／spacing 均為零；中央布局保留左右 12 px、下方 8 px 留白，工具列與外框之間沒有頂端間隔，工具列也不繪製底線。QTabWidget 保持關閉 document mode，面板只繪製向上貼合 1 px 的頂端細分隔線，接續標籤底線，不另繪側框或底框。標籤頂端 margin 為零、內容最小高度為 20 px，維持 32 px 標籤列而不增加垂直空隙。選取標籤以 Base 底色搭配 2 px Highlight 下緣線，未選取時透明、移入時使用 AlternateBase，並以 1 px Midlight 下緣框線延續面板上緣，避免背景遮線。未選取標籤下方 padding 為 6 px，選取的 2 px 底線則搭配 5 px padding，維持相同高度。自訂 20×20 px 關閉按鈕以 1 px 線條繪製 6×6 px 叉號，依資料夾元件識別觸發關閉，排序後不會關錯標籤；長標題從中間省略，完整路徑保留在 tooltip。工具列使用 Window 底色；標籤上方 padding 為 5 px。內容圓角框維持左右各 12 px 留白；Windows 標題列橫跨整個客戶區，其他平台工具列維持與內容對齊。
+共用的 `folderWorkspaceFrame` QFrame 容納 QTabWidget 的標籤列與內容，不繪製最外層邊框或圓角。框內布局 margins／spacing 均為零；中央布局保留左右 12 px、下方 8 px 留白，工具列與外框之間沒有頂端間隔，工具列也不繪製底線。QTabWidget 保持關閉 document mode，面板只繪製向上貼合 1 px 的頂端細分隔線，接續標籤底線，不另繪側框或底框。標籤頂端 margin 為零、內容最小高度為 20 px，維持 32 px 標籤列而不增加垂直空隙。選取標籤以 Base 底色搭配 2 px Highlight 下緣線，未選取時透明、移入時使用 AlternateBase，並以 1 px Midlight 下緣框線延續面板上緣，避免背景遮線。未選取標籤下方 padding 為 6 px，選取的 2 px 底線則搭配 5 px padding，維持相同高度。自訂 20×20 px 關閉按鈕以 1 px 線條繪製 6×6 px 叉號，依資料夾元件識別觸發關閉，排序後不會關錯標籤；長標題從中間省略，完整路徑保留在 tooltip。工具列使用 Window 底色；標籤上方 padding 為 5 px。內容區維持左右各 12 px 留白；Windows 標題列橫跨整個客戶區，其他平台工具列維持與內容對齊。
+
+搜尋或匯出期間，搜尋按鈕改為取消；按下後要求取消，工作結束再還原搜尋，不另設取消按鈕。檔案、命中清單與 PDF 預覽均移除內層圓角框。
+
+F3／Alt+F3 切換目前標籤的下一個／上一個命中，並可跨文件巡覽。到最後／第一個命中時，會詢問是否跳到第一個／最後一個文件；拒絕時停留原處。Ctrl++（或 Ctrl+=）／Ctrl+- 放大／縮小；Ctrl+0 將整頁符合窗格；Ctrl+Alt+0 回到 100%，依螢幕邏輯 DPI 將 PDF 每英吋 72 點換算為 Qt 邏輯像素。符合窗格可能將小頁面放大至超過 100%。F11 進入下方「全螢幕圖層、標籤列與工具收合」所述的圖層；每次進入整頁符合畫面，離開時還原原本的縮放、頁面與裁切狀態。切換頁面或文件時立即顯示載入動畫、目的檔名與頁碼；同頁縮放或符合畫面時保留目前圖片，新圖完成後才替換，不以載入畫面覆蓋。整頁符合使用不含暫時捲軸的可用尺寸，略過相同渲染要求，進入全螢幕則等待布局穩定後再渲染。離開全螢幕會明確重新顯示預覽，反覆進出也能正常還原。兩種主題的捲軸均採用無箭頭、純色圓角滑塊的扁平樣式。
+
+跨文件巡覽在清空舊命中時阻擋清單選取訊號，最後只選取並渲染目標命中。原本清空 60 筆舊命中會啟動 60 次渲染，並重複進行密碼指紋檔案系統檢查。以章節 PDF 本機量測，F3 回呼從 5.86 秒降至 0.10 秒，畫面完成從 5.98 秒降至 0.33 秒；實際時間依電腦與檔案而異。尚未保存任何密碼時直接略過檔案指紋查詢。
 
 設定使用 `QSettings("rgpdf", "rgpdf")`：
 
@@ -201,3 +207,12 @@ macOS 改由 `scripts/test_macos_startup.py` 限時等待 GUI 事件迴圈發出
 `mac_titlebar.py` 僅在 macOS／Cocoa 提供 `MacTitleBar`，介面與 `WindowTitleBar` 相同。保留原生標題列與紅黃綠按鈕但使其透明，Qt 內容延伸到其下：顯示前設定 `ExpandedClientAreaHint`／`NoTitleBarBackgroundHint`，並以 `ctypes`／`libobjc`（不依賴 PyObjC）為 NSWindow 加上 `FullSizeContentView`、透明標題列、隱藏標題文字，及空的 NSToolbar（`setToolbarStyle:` 用 4 unifiedCompact，2 是 Preference），讓 AppKit 排版紅黃綠按鈕，不手動移動其 frame。列高 38，左側預留 80（紅黃綠按鈕結束於約 70，保留約 14 的間距），工具列上下內距 2，使 34 高按鈕與其置中對齊。原生全螢幕（style mask 第 14 位，每 100 ms 及狀態變更時檢查）會取消左側預留並隱藏空 NSToolbar，避免遮住 Qt 工具列。空白處按住超過拖曳距離後 `startSystemMove()`，雙按切換最大化。紅黃綠按鈕大小取決於實際執行檔的 SDK（uv 的 Python 顯示舊版小按鈕，可用 `xcrun vtool -show-build` 檢查），需以打包版實機確認。Linux 維持原生標題列。
 
 紅黃綠按鈕大小取決於實際啟動的執行檔所記錄的 SDK，與 Python、Qt 版本無關。PyInstaller 會把執行檔的 SDK 改成 Python 的版本，使用 uv 的 Python（14.2／15.0）時 macOS 26 會顯示舊版小按鈕。因此 `rgpdf-macos.spec` 在 `EXE` 之後、`COLLECT`／`BUNDLE` 之前，還原 PyInstaller bootloader 的 SDK（6.22.1 為 26.2）並重新簽章；若 bootloader SDK 低於 26 則不做任何事，且已排除 Tk 以確保安全。這使用 PyInstaller 內部的 `osxutils`，升級 PyInstaller 時須重新檢查。建置後以 `xcrun vtool -show-build dist/rgpdf.app/Contents/MacOS/rgpdf` 與 `codesign --verify --deep --strict dist/rgpdf.app` 確認；從原始碼執行（`uv run rgpdf`）一律是小按鈕。
+
+## 全螢幕圖層、標籤列與工具收合
+
+- `fullscreen_viewer.py`：`FullScreenViewer` 是覆蓋螢幕的獨立頂層視窗，主視窗不縮放也不隱藏，因此沒有布局或捲軸閃動。開啟時保存主預覽的 `view_state()`（縮放模式、比例、捲動）與頁碼；關閉時呼叫 `restore_view()` 並歸還借用的元件。
+- `ResultsPanel`（F9）透過 `FolderTab.detach_results()/attach_results()` 將目前標籤的檔案與命令項目窗格移入；`ToolsBar`（F8）含複製、裁切、螢光筆控制與頁碼標籤。兩者皆為無邊框，由 `_DragHeader`／`_ToolsGrip` 以 `startSystemMove/startSystemResize` 拖曳與縮放，幾何保存於 `fullscreen/results_geometry`。半透明縮放邊框使用 alpha 1 填色，因為 Windows 上 alpha 0 像素會穿透點擊。
+- 頁面排列（`fullscreen/page_layout`：single/spread/cover，按鍵 1/2/3）：`PreviewRenderWorker` 合成一或兩頁（`spread_start`、`spread_slots`、`spread_neighbor`），`merge_page_texts` 為第二頁文字加上位移，使選取與命中標示在兩頁都有效。簡報模式原地換頁，不顯示載入遮罩；`PdfPreview.match_shown` 將 F3／Alt+F3 的巡覽同步到圖層。
+- `FolderTabs`（QFrame + QTabBar + QStackedWidget，API 相容 QTabWidget）使標籤列在 Windows 可放進 `WindowTitleBar.tabs_host`；`drag_hit` 將標籤列空白處視為標題列。
+- 工具收合：各 `FolderTab` 宣告 `tool_groups`；`fit_tools(width)` 以群組為單位保留放得下的工具（標籤列至少保留 `MIN_TABS_WIDTH` = 220 px），其餘收進 `>>` 面板，面板內為轉送 `click()` 到原按鈕的複製按鈕。以新增／移除 action 取代隱藏，因為隱藏 `QWidgetAction` 會停用其元件；僅在可見時（`showEvent`、`resizeEvent`）進行計算。
+- 圖示：`SettingsButton` 圖形為手繪，依 `GLYPH_BOUNDS`／`GLYPH_SIZE` 縮放為長邊 18 px；以 `scripts/generate_toolbar_icons.py` 重新產生 README 圖片。

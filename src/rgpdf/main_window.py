@@ -6,17 +6,18 @@ import subprocess
 import sys
 
 from PySide6.QtCore import QEvent, QLocale, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QColor
-from PySide6.QtWidgets import QFileDialog, QFrame, QLabel, QMainWindow, QMessageBox, QTabBar, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtGui import QAction, QColor, QKeySequence
+from PySide6.QtWidgets import QFileDialog, QFrame, QLabel, QMainWindow, QMessageBox, QStackedWidget, QTabBar, QTabWidget, QVBoxLayout, QWidget
 
 from rgpdf import __version__
 from rgpdf import context_menu
 from rgpdf.buttons import SettingsButton
+from rgpdf.fullscreen_viewer import FullScreenViewer
 from rgpdf.conversion_service import WordConversionService
 from rgpdf.folder_session import FolderSettings, FolderTabState, TAB_DEFAULTS
 from rgpdf.folder_tab import FolderTab
 from rgpdf.i18n import translate
-from rgpdf.main_window_toolbar import FolderTabBar, SettingsToolBar
+from rgpdf.main_window_toolbar import FolderTabBar, FolderTabs, SettingsToolBar
 from rgpdf.pdf_passwords import PdfPasswords
 from rgpdf.resources import application_icon
 from rgpdf.word_conversion import clear_word_cache
@@ -34,6 +35,7 @@ class MainWindow(QMainWindow):
         self._pending_close = set()
         self._shown = None
         self._closing = False
+        self._full_screen_viewer = None
         self._pdf_passwords = PdfPasswords()
         self.conversions = WordConversionService(self)
         self.language_preference = self.settings.value('appearance/language', 'system', type=str)
@@ -46,9 +48,8 @@ class MainWindow(QMainWindow):
         self.highlight_color = QColor(self.settings.value('appearance/highlight_color', '#ffe128', type=str))
         self.setWindowIcon(application_icon())
         self.setAcceptDrops(True)
-        self.tabs = QTabWidget()
+        self.tabs = FolderTabs(FolderTabBar())
         self.tabs.setObjectName('folderTabs')
-        self.tabs.setTabBar(FolderTabBar())
         self.tabs.tabBar().setObjectName('folderTabBar')
         self.tabs.tabBar().setExpanding(False)
         self.tabs.tabBar().setElideMode(Qt.TextElideMode.ElideMiddle)
@@ -58,23 +59,26 @@ class MainWindow(QMainWindow):
         central.setObjectName('centralWidget')
         central_layout = QVBoxLayout(central)
         self.workspace_layout = central_layout
-        central_layout.setContentsMargins(12, 0, 12, 8)
+        central_layout.setContentsMargins(12, 0, 12, 4)
         central_layout.setSpacing(0)
         self.title_bar = None
         self._window_frame = None
         if sys.platform == 'win32':
             from rgpdf.window_chrome import WindowTitleBar, WindowsFrame
             self.title_bar = WindowTitleBar(self)
+            self.title_bar.set_tab_bar(self.tabs.tabBar())
             self._window_frame = WindowsFrame(self, self.title_bar)
-            central_layout.setContentsMargins(0, 0, 0, 8)
+            central_layout.setContentsMargins(0, 0, 0, 4)
             central_layout.addWidget(self.title_bar)
         else:
             from rgpdf import mac_titlebar
             if mac_titlebar.enabled():
                 mac_titlebar.prepare_window(self)
                 self.title_bar = mac_titlebar.MacTitleBar(self)
-                central_layout.setContentsMargins(0, 0, 0, 8)
+                central_layout.setContentsMargins(0, 0, 0, 4)
                 central_layout.addWidget(self.title_bar)
+        if not (sys.platform == 'win32' and self.title_bar is not None):
+            self.tabs.embed_bar()
         self.folder_frame = QFrame()
         self.folder_frame.setObjectName('folderWorkspaceFrame')
         frame_layout = QVBoxLayout(self.folder_frame)
@@ -89,7 +93,9 @@ class MainWindow(QMainWindow):
             central_layout.addWidget(content, 1)
         else:
             central_layout.addWidget(self.folder_frame)
-        self.setCentralWidget(central)
+        self.content_stack = QStackedWidget()
+        self.content_stack.addWidget(central)
+        self.setCentralWidget(self.content_stack)
         self.tabs.currentChanged.connect(self._switch_tab)
         self.tabs.tabCloseRequested.connect(self.close_tab)
         self.tabs.tabBar().tabMoved.connect(lambda *_: self._save_session())
@@ -114,10 +120,74 @@ class MainWindow(QMainWindow):
         else:
             self.resize(1280, 780)
         self.retranslate_ui()
+        self._install_shortcuts()
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(100)
         self._poll_timer.timeout.connect(self._poll)
         self._poll_timer.start()
+
+    def _install_shortcuts(self):
+        self.shortcut_actions = []
+        bindings = (
+            (['F3'], lambda: self.current_tab.next_match()),
+            (['Alt+F3'], lambda: self.current_tab.next_match(-1)),
+            (['Ctrl++', 'Ctrl+='], lambda: self.current_tab.preview._change_zoom(1.25)),
+            (['Ctrl+-'], lambda: self.current_tab.preview._change_zoom(0.8)),
+            (['Ctrl+0'], lambda: self.current_tab.preview._fit_entire_page()),
+            (['Ctrl+Alt+0'], lambda: self.current_tab.preview._actual_size()),
+            (['F11'], self._toggle_full_screen),
+        )
+        for keys, callback in bindings:
+            action = QAction(self)
+            action.setShortcuts([QKeySequence(key) for key in keys])
+            action.triggered.connect(callback)
+            self.addAction(action)
+            self.shortcut_actions.append(action)
+        # Fallback for when keyboard focus stays on the main window while the layer is open.
+        self.exit_full_screen_action = QAction(self)
+        self.exit_full_screen_action.setShortcut(QKeySequence('Esc'))
+        self.exit_full_screen_action.setEnabled(False)
+        self.exit_full_screen_action.triggered.connect(self._leave_full_screen)
+        self.addAction(self.exit_full_screen_action)
+        self.toggle_results_action = QAction(self)
+        self.toggle_results_action.setShortcut(QKeySequence('F9'))
+        self.toggle_results_action.setEnabled(False)
+        self.toggle_results_action.triggered.connect(
+            lambda: self._full_screen_viewer and self._full_screen_viewer.toggle_results())
+        self.addAction(self.toggle_results_action)
+
+    def _toggle_full_screen(self):
+        if self._full_screen_viewer is not None:
+            self._leave_full_screen()
+            return
+        viewer = FullScreenViewer(self.current_tab, self, self.settings)
+        viewer.closed.connect(self._full_screen_closed)
+        self._full_screen_focus = self.focusWidget()
+        self._full_screen_viewer = viewer
+        self.exit_full_screen_action.setEnabled(True)
+        self.toggle_results_action.setEnabled(True)
+        viewer.start()
+
+    @property
+    def _full_screen_requested(self):
+        return self._full_screen_viewer is not None
+
+    def _leave_full_screen(self):
+        viewer = self._full_screen_viewer
+        if viewer is not None:
+            viewer.close()
+
+    def _full_screen_closed(self):
+        viewer = self._full_screen_viewer
+        self._full_screen_viewer = None
+        self.exit_full_screen_action.setEnabled(False)
+        self.toggle_results_action.setEnabled(False)
+        if viewer is not None:
+            viewer.deleteLater()
+        self.activateWindow()
+        focus = self.__dict__.get('_full_screen_focus')
+        if focus is not None:
+            focus.setFocus()
 
     @property
     def current_tab(self):
@@ -258,6 +328,8 @@ class MainWindow(QMainWindow):
         return tab
 
     def _switch_tab(self, index):
+        if self._full_screen_requested:
+            self._leave_full_screen()
         previous = self._shown
         if previous is not None:
             previous.settings_menu.hide()
@@ -267,7 +339,7 @@ class MainWindow(QMainWindow):
                 self.workspace_layout.removeWidget(previous.settings_toolbar)
             previous.settings_toolbar.setParent(previous)
             previous.settings_toolbar.hide()
-            for widget in (previous.status_label, previous.progress_bar):
+            for widget in (previous.status_label, previous.progress_bar, previous.preview.status_controls):
                 self.statusBar().removeWidget(widget)
                 widget.setParent(previous)
                 widget.hide()
@@ -277,12 +349,16 @@ class MainWindow(QMainWindow):
             return
         if self.title_bar is not None:
             self.title_bar.set_toolbar(tab.settings_toolbar)
+            if hasattr(self.title_bar, 'update_tools'):
+                self.title_bar.update_tools()
         else:
             self.workspace_layout.insertWidget(0, tab.settings_toolbar)
             tab.settings_toolbar.show()
         self._refresh_context_menu_button()
         self.statusBar().addWidget(tab.status_label, 3)
         self.statusBar().addPermanentWidget(tab.progress_bar, 2)
+        self.statusBar().addPermanentWidget(tab.preview.status_controls)
+        tab.preview.status_controls.show()
         tab.status_label.show()
         tab.progress_bar.setVisible(tab.is_busy())
         self._refresh_titles()
@@ -518,6 +594,7 @@ class MainWindow(QMainWindow):
         return super().nativeEvent(event_type, message)
 
     def closeEvent(self, event):
+        self._leave_full_screen()
         if not self._closing:
             instance = self.__dict__.get('_external_instance')
             if instance is not None:

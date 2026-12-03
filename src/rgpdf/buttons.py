@@ -20,7 +20,28 @@ class SettingsButton(QToolButton):
     STROKE_WIDTH = 1.0
     CORNER_RADIUS = 8.0
     DOCUMENT_ICON_SIZE = 16
-    COMBINED_DOCUMENT_ICON_SIZE = 14
+    COMBINED_DOCUMENT_ICON_SIZE = 12
+    # Offset between the two overlapping marks; total glyph span is size + offset.
+    COMBINED_DOCUMENT_ICON_OFFSET = 6
+
+    # Rendered size at scale 1 as (width, height, center_dx, center_dy), measured
+    # from each glyph's pixel bounds. Listed glyphs are scaled so their longer side
+    # is GLYPH_SIZE; text, chevron, close and dot glyphs are intentionally left alone.
+    GLYPH_SIZE = 18.0
+    GLYPH_BOUNDS = {
+        "add_folder": (15.0, 14.0, 0.0, -0.5), "browse": (15.0, 14.0, 0.0, -0.5),
+        "cache": (16.0, 17.0, 0.0, 0.0), "context_menu": (19.0, 18.0, 0.0, 1.5),
+        "copy_page": (18.0, 19.0, -0.5, 0.0), "custom_color": (17.0, 17.0, 0.0, 0.0),
+        "fit_page": (17.0, 19.0, 0.0, 0.0), "fit_width": (19.0, 15.0, 0.0, 0.0),
+        "help": (16.0, 16.0, 0.0, 0.0), "highlighter": (17.0, 17.0, 0.0, 0.0),
+        "language_system": (15.0, 15.0, 0.0, 0.0), "line_wrap": (18.0, 16.0, 0.5, 1.5),
+        "moon": (12.62, 12.62, 1.0, 0.0), "recursive": (21.0, 17.0, 0.0, 0.0),
+        "scope_pdf": (16.0, 16.0, 0.0, 0.0), "scope_word": (16.0, 16.0, 0.0, 0.0),
+        "search": (16.5, 16.5, 0.25, 0.25), "select_text": (15.0, 16.0, -1.0, 0.5),
+        "sun": (15.0, 15.0, 0.0, 0.0), "theme_system": (15.0, 15.0, 0.0, 0.0),
+        "trim_box": (21.0, 21.0, 0.0, 0.0), "whole_word": (19.0, 13.0, 0.0, 0.0),
+        "zoom_in": (16.5, 16.5, 0.25, 0.25), "zoom_out": (16.5, 16.5, 0.25, 0.25),
+    }
 
     def __init__(self, kind: str = "", *, checkable: bool = False) -> None:
         super().__init__()
@@ -53,7 +74,15 @@ class SettingsButton(QToolButton):
             color = self.palette().color(QPalette.ColorRole.Highlight)
         if not self.isEnabled():
             color = self.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.PlaceholderText)
-        painter.setPen(QPen(color, self.STROKE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        scale = 1.0
+        bounds = self.GLYPH_BOUNDS.get(self.icon_kind)
+        if bounds is not None:
+            width, height, dx, dy = bounds
+            scale = self.GLYPH_SIZE / max(width, height)
+            painter.translate(self.width() / 2, self.height() / 2)
+            painter.scale(scale, scale)
+            painter.translate(-self.width() / 2 - dx, -self.height() / 2 - dy)
+        painter.setPen(QPen(color, self.STROKE_WIDTH / scale, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         center = QPointF(self.width() / 2, self.height() / 2)
         # Center asymmetric glyphs by their visible bounds, not their path origin.
@@ -105,26 +134,24 @@ class SettingsButton(QToolButton):
             painter.translate(center)
             painter.save()
             size = self.COMBINED_DOCUMENT_ICON_SIZE
-            word_rect = QRectF(-12, -12, size, size)
+            span = size + self.COMBINED_DOCUMENT_ICON_OFFSET
+            origin = -span / 2
+            word_rect = QRectF(origin, origin, size, size)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor("#2b579a" if self.isEnabled() else "#9cafcc"))
             painter.drawRoundedRect(word_rect, 1.5, 1.5)
             painter.setPen(QColor("white"))
             font = painter.font()
             font.setBold(True)
-            font.setPixelSize(9)
+            font.setPixelSize(8)
             painter.setFont(font)
-            painter.drawText(word_rect, Qt.AlignmentFlag.AlignCenter, "W")
+            painter.drawText(word_rect.adjusted(0, 0, -2, -2), Qt.AlignmentFlag.AlignCenter, "W")
             # Muted fills stay opaque: compositing translucent marks separately
             # would let the rear Word logo show through the foreground PDF.
             renderer = pdf_logo() if self.isEnabled() else pdf_logo(disabled=True)
-            renderer.render(painter, QRectF(-2, -2, size, size))
+            pdf_rect = QRectF(origin + self.COMBINED_DOCUMENT_ICON_OFFSET, origin + self.COMBINED_DOCUMENT_ICON_OFFSET, size, size)
+            renderer.render(painter, pdf_rect)
             painter.restore()
-            # Match scope_all's overlapping 14 px marks, reversing the order.
-            # Route down from Word, then turn right into PDF's left edge through
-            # the free lower-left corner without obscuring either logo.
-            painter.drawPolyline([QPointF(-7.5, 2.5), QPointF(-7.5, 6.5), QPointF(-2.5, 6.5)])
-            painter.drawPolyline([QPointF(-5, 4), QPointF(-2.5, 6.5), QPointF(-5, 9)])
         elif self.icon_kind == "copy_page":
             painter.translate(center)
             painter.drawPolyline([QPointF(-7, 4), QPointF(-9, 4), QPointF(-9, -9), QPointF(3, -9), QPointF(3, -7)])
@@ -140,6 +167,22 @@ class SettingsButton(QToolButton):
             painter.drawLine(3, -1, 3, 8)
             painter.drawLine(0, -1, 6, -1)
             painter.drawLine(0, 8, 6, 8)
+        elif self.icon_kind in {"page_single", "page_spread", "page_cover"}:
+            painter.translate(center)
+            if self.icon_kind == "page_single":
+                painter.drawRect(QRectF(-5.5, -8, 11, 16))
+            else:
+                if self.icon_kind == "page_spread":
+                    painter.drawRect(QRectF(-9, -7, 9, 14))
+                else:
+                    painter.setPen(QPen(color, self.STROKE_WIDTH, Qt.PenStyle.DotLine))
+                    painter.drawRect(QRectF(-9, -7, 9, 14))
+                    painter.setPen(QPen(color, self.STROKE_WIDTH, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawRect(QRectF(0, -7, 9, 14))
+        elif self.icon_kind == "overflow":
+            painter.translate(center)
+            for x in (-4, 2):
+                painter.drawPolyline([QPointF(x, -5), QPointF(x + 4, 0), QPointF(x, 5)])
         elif self.icon_kind == "close_tab":
             painter.translate(center)
             painter.drawLine(-3, -3, 3, 3)
@@ -151,15 +194,15 @@ class SettingsButton(QToolButton):
         elif self.icon_kind in {"browse", "add_folder"}:
             painter.translate(center)
             folder = QPainterPath()
-            folder.moveTo(-8, 6)
-            folder.lineTo(-8, -6)
-            folder.lineTo(-2, -6)
-            folder.lineTo(0, -3)
-            folder.lineTo(8, -3)
-            folder.lineTo(8, 6)
+            folder.moveTo(-7, 6)
+            folder.lineTo(-7, -7)
+            folder.lineTo(-2, -7)
+            folder.lineTo(0, -4)
+            folder.lineTo(7, -4)
+            folder.lineTo(7, 6)
             folder.closeSubpath()
             painter.drawPath(folder)
-            painter.drawLine(-8, -1, 8, -1)
+            painter.drawLine(-7, -2, 7, -2)
             if self.icon_kind == "add_folder":
                 painter.drawLine(0, 0, 0, 5)
                 painter.drawLine(-2, 2, 2, 2)
@@ -305,11 +348,17 @@ class SettingsButton(QToolButton):
             painter.setBrush(color)
             painter.drawRoundedRect(QRectF(center.x() - 8, center.y() - 8, 16, 16), 2, 2)
         elif self.icon_kind == "cache":
-            painter.drawRoundedRect(QRectF(center.x() - 6, center.y() - 5, 12, 11), 1, 1)
-            painter.drawLine(QLineF(center.x() - 8, center.y() - 7, center.x() + 8, center.y() - 7))
-            painter.drawLine(QLineF(center.x() - 3, center.y() - 9, center.x() + 3, center.y() - 9))
-            painter.drawLine(QLineF(center.x() - 2, center.y() - 2, center.x() - 2, center.y() + 3))
-            painter.drawLine(QLineF(center.x() + 2, center.y() - 2, center.x() + 2, center.y() + 3))
+            # Sharp mitred outline; half-pixel coordinates keep 1 px strokes crisp.
+            painter.setPen(QPen(color, self.STROKE_WIDTH / scale, Qt.PenStyle.SolidLine,
+                                Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.MiterJoin))
+            cx, cy = center.x(), center.y()
+            painter.drawLine(QLineF(cx - 8, cy - 6.5, cx + 8, cy - 6.5))
+            painter.drawPolyline([QPointF(cx - 2.5, cy - 6.5), QPointF(cx - 2.5, cy - 9.5),
+                                  QPointF(cx + 2.5, cy - 9.5), QPointF(cx + 2.5, cy - 6.5)])
+            painter.drawPolyline([QPointF(cx - 5.5, cy - 6.5), QPointF(cx - 4.5, cy + 6.5),
+                                  QPointF(cx + 4.5, cy + 6.5), QPointF(cx + 5.5, cy - 6.5)])
+            painter.drawLine(QLineF(cx - 2, cy - 3, cx - 2, cy + 3.5))
+            painter.drawLine(QLineF(cx + 2, cy - 3, cx + 2, cy + 3.5))
         elif self.icon_kind == "scope_pdf":
             painter.save()
             if not self.isEnabled():
@@ -333,17 +382,19 @@ class SettingsButton(QToolButton):
             if not self.isEnabled():
                 painter.setOpacity(0.45)
             size = self.COMBINED_DOCUMENT_ICON_SIZE
-            pdf_logo().render(painter, QRectF(center.x() - 12, center.y() - 12, size, size))
+            offset = self.COMBINED_DOCUMENT_ICON_OFFSET
+            origin = -(size + offset) / 2
+            pdf_logo().render(painter, QRectF(center.x() + origin, center.y() + origin, size, size))
             painter.restore()
             font = painter.font()
             font.setBold(True)
             painter.setFont(font)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor("#2b579a"))
-            word_rect = QRectF(center.x() - 2, center.y() - 2, size, size)
+            word_rect = QRectF(center.x() + origin + offset, center.y() + origin + offset, size, size)
             painter.drawRoundedRect(word_rect, 1.5, 1.5)
             painter.setPen(QColor("white"))
-            font.setPixelSize(9)
+            font.setPixelSize(8)
             painter.setFont(font)
             painter.drawText(
                 word_rect,

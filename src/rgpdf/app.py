@@ -21,17 +21,15 @@ BASE_STYLE = """
 QWidget { font-size: 13px; color: palette(window-text); }
 QMainWindow, QWidget#centralWidget, QMenuBar, QMenu { background: palette(window); }
 QFrame#folderWorkspaceFrame {
-    border: 1px solid palette(mid);
-    border-radius: 4px;
+    border: 0;
     background: palette(window);
 }
-QTabWidget#folderTabs::pane {
+QFrame#folderTabs {
     border: 0;
     border-top: 1px solid palette(midlight);
     background: palette(window);
-    top: -1px;
 }
-QTabBar#folderTabBar { background: palette(window); }
+QTabBar#folderTabBar { background: palette(window); qproperty-drawBase: 0; }
 QTabBar#folderTabBar::tab {
     background: transparent;
     color: palette(window-text);
@@ -61,7 +59,7 @@ QToolBar#settingsToolbar {
 QToolBar#settingsToolbar::separator {
     background: palette(mid);
     width: 1px;
-    margin: 7px 6px;
+    margin: 8px 2px;
 }
 QMenu#settingsPanelMenu {
     background: palette(base);
@@ -70,18 +68,19 @@ QMenu#settingsPanelMenu {
 }
 QFrame#settingsPanelDivider { background: palette(midlight); border: 0; }
 QLabel#settingsPanelVersion { color: palette(placeholder-text); }
-QLineEdit, QTreeWidget, QScrollArea {
+QLineEdit {
     border: 1px solid palette(mid);
     border-radius: 5px;
     padding: 5px;
     background: palette(base);
 }
+QTreeWidget, QScrollArea { border: 0; border-radius: 0; padding: 0; background: palette(base); }
 QToolButton {
     border: 0;
     border-radius: __TOOL_BUTTON_RADIUS__;
     background: transparent;
 }
-QToolBar#settingsToolbar QToolButton, QWidget#pdfPreview QToolButton, QWidget#settingsPanel QToolButton {
+QToolBar#settingsToolbar QToolButton, QWidget#previewStatusControls QToolButton, QWidget#settingsPanel QToolButton {
     margin: 1px;
 }
 QToolButton:hover { background: palette(midlight); }
@@ -134,6 +133,24 @@ QStatusBar {
 }
 QStatusBar::item { border: 0; }
 QStatusBar QLabel { padding: 2px 4px; }
+QScrollBar:vertical {
+    background: palette(alternate-base); border: 0; width: 12px; margin: 0;
+}
+QScrollBar:horizontal {
+    background: palette(alternate-base); border: 0; height: 12px; margin: 0;
+}
+QScrollBar::handle:vertical {
+    background: palette(placeholder-text); border: 0; border-radius: 5px;
+    min-height: 24px; margin: 1px;
+}
+QScrollBar::handle:horizontal {
+    background: palette(placeholder-text); border: 0; border-radius: 5px;
+    min-width: 24px; margin: 1px;
+}
+QScrollBar::handle:hover { background: palette(text); }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: 0; background: transparent; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QAbstractScrollArea::corner { background: palette(alternate-base); border: 0; }
 """.replace("__TOOL_BUTTON_RADIUS__", f"{SettingsButton.CORNER_RADIUS:g}px")
 
 

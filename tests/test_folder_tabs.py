@@ -1,3 +1,4 @@
+import sys
 from threading import Event, Thread
 from zipfile import ZipFile
 
@@ -70,7 +71,8 @@ def test_tab_identity_independent_conditions_and_restore(qtbot, tmp_path):
     assert window.settings_toolbar.isAncestorOf(button)
     assert window.tabs.cornerWidget(Qt.Corner.TopRightCorner) is None
     assert button.parentWidget().rect().contains(button.geometry())
-    assert window.folder_frame.isAncestorOf(window.tabs.tabBar())
+    host = window.title_bar.tabs_host if sys.platform == 'win32' and window.title_bar is not None else window.folder_frame
+    assert host.isAncestorOf(window.tabs.tabBar())
     assert window.folder_frame.isAncestorOf(window.current_tab)
     assert window.folder_frame.layout().contentsMargins().isNull()
     frame_top = window.folder_frame.mapTo(window, QPoint(0, 0)).y()

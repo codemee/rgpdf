@@ -8,7 +8,7 @@ import sys
 
 import pymupdf as fitz
 from PySide6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QMimeData, QObject, QRunnable, QThreadPool, QTimer, Qt, Signal, Slot
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -26,12 +26,48 @@ from rgpdf.busy_indicator import BusyIndicator
 from rgpdf.i18n import translate
 from rgpdf.models import TextMatch
 from rgpdf.pdf_passwords import PdfPasswords
-from rgpdf.preview_text import PageText, SelectablePageLabel, extract_page_text
+from rgpdf.preview_text import PageText, SelectablePageLabel, extract_page_text, merge_page_texts
 
 
 class PreviewRenderSignals(QObject):
     finished = Signal(int, object, int, float, object)
     failed = Signal(int)
+
+
+LAYOUT_MODES = ("single", "spread", "cover")
+
+
+def spread_start(index: int, mode: str) -> int:
+    """First page of the spread containing ``index``."""
+    if mode == "spread":
+        return index - index % 2
+    if mode == "cover":
+        return 0 if index == 0 else index - (index - 1) % 2
+    return index
+
+
+def spread_slots(index: int, page_count: int, mode: str) -> list[tuple[int, int]]:
+    """Visible (page, slot) pairs; slot 0 is the left half, 1 the right half."""
+    start = spread_start(index, mode)
+    if mode == "single":
+        return [(start, 0)]
+    if mode == "cover" and start == 0:
+        return [(0, 1)]
+    slots = [(start, 0)]
+    if start + 1 < page_count:
+        slots.append((start + 1, 1))
+    return slots
+
+
+def spread_neighbor(index: int, delta: int, mode: str) -> int:
+    start = spread_start(index, mode)
+    if mode == "single":
+        return start + delta
+    if mode == "cover":
+        if delta > 0:
+            return 1 if start == 0 else start + 2
+        return 0 if start <= 1 else start - 2
+    return start + 2 * delta
 
 
 class PreviewRenderWorker(QRunnable):
@@ -49,6 +85,8 @@ class PreviewRenderWorker(QRunnable):
         highlight_color: str,
         password: str | None = None,
         trim_box: bool = False,
+        layout_mode: str = "single",
+        background: str = "#ffffff",
     ) -> None:
         super().__init__()
         self.request_id = request_id
@@ -63,6 +101,8 @@ class PreviewRenderWorker(QRunnable):
         self.highlight_color = highlight_color
         self.password = password
         self.trim_box = trim_box
+        self.layout_mode = layout_mode
+        self.background = background
         self.signals = PreviewRenderSignals()
 
     @Slot()
@@ -71,56 +111,74 @@ class PreviewRenderWorker(QRunnable):
             with fitz.open(self.path) as document:
                 if document.needs_pass and (self.password is None or not document.authenticate(self.password)):
                     raise PermissionError("The PDF requires a valid password.")
-                page = document.load_page(self.page_index)
-                offset = fitz.Point(0, 0)
-                if self.trim_box:
-                    crop = page.cropbox
-                    trim = page.trimbox & crop
-                    if not trim.is_empty and not trim.is_infinite and trim.is_valid:
-                        # This worker owns an isolated, unsaved document. Crop it
-                        # in memory so rasterization and selectable text share
-                        # the same rotated coordinate system and page origin.
-                        page.set_cropbox(trim)
-                        offset = crop.top_left - trim.top_left
+                page_count = document.page_count
+                loaded = []
+                for index, slot in spread_slots(self.page_index, page_count, self.layout_mode):
+                    page = document.load_page(index)
+                    offset = fitz.Point(0, 0)
+                    if self.trim_box:
+                        crop = page.cropbox
+                        trim = page.trimbox & crop
+                        if not trim.is_empty and not trim.is_infinite and trim.is_valid:
+                            # This worker owns an isolated, unsaved document. Crop it
+                            # in memory so rasterization and selectable text share
+                            # the same rotated coordinate system and page origin.
+                            page.set_cropbox(trim)
+                            offset = crop.top_left - trim.top_left
+                    loaded.append((index, slot, page, offset))
+                paired = self.layout_mode != "single"
+                slot_width = max(page.rect.width for _, _, page, _ in loaded)
+                total_width = slot_width * 2 if paired else slot_width
+                total_height = max(page.rect.height for _, _, page, _ in loaded)
                 zoom = self.zoom
                 if self.fit_page:
-                    zoom = min(
-                        3.0,
-                        self.available_width / page.rect.width,
-                        self.available_height / page.rect.height,
-                    )
+                    zoom = min(self.available_width / total_width, self.available_height / total_height)
                 elif self.fit_width:
-                    zoom = min(3.0, max(0.35, max(200, self.available_width) / page.rect.width))
-                pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
-                page_count = document.page_count
-                page_text = extract_page_text(page)
-                rotation = page.rotation_matrix
-            image = QImage(
-                pix.samples,
-                pix.width,
-                pix.height,
-                pix.stride,
-                QImage.Format.Format_RGB888,
-            ).copy()
+                    zoom = min(3.0, max(0.35, max(200, self.available_width) / total_width))
+                rendered = []
+                for index, slot, page, offset in loaded:
+                    # Pages meet at the spine and are centred vertically; coordinates are PDF points.
+                    x = 0.0 if not paired else (slot_width - page.rect.width if slot == 0 else slot_width)
+                    y = (total_height - page.rect.height) / 2 if paired else 0.0
+                    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+                    rendered.append((index, x, y, offset, page.rotation_matrix, extract_page_text(page), pix))
+            # Rasterized pages may round up by a pixel; never crop them.
+            canvas_width = max([round(total_width * zoom)]
+                               + [round(x * zoom) + pix.width for _, x, _, _, _, _, pix in rendered])
+            canvas_height = max([round(total_height * zoom)]
+                                + [round(y * zoom) + pix.height for _, _, y, _, _, _, pix in rendered])
+            image = QImage(max(1, canvas_width), max(1, canvas_height), QImage.Format.Format_RGB888)
+            image.fill(QColor(self.background))
             painter = QPainter(image)
-            painter.setPen(Qt.PenStyle.NoPen)
             color = QColor(self.highlight_color)
             color.setAlpha(105)
-            painter.setBrush(color)
-            for highlight in self.match.highlights:
-                if highlight.page_index != self.page_index:
-                    continue
-                for x0, y0, x1, y1 in highlight.rectangles:
-                    rectangle = fitz.Rect(x0, y0, x1, y1)
-                    rectangle += (offset.x, offset.y, offset.x, offset.y)
-                    x0, y0, x1, y1 = rectangle * rotation
-                    painter.drawRect(
-                        int(x0 * zoom),
-                        int(y0 * zoom),
-                        max(1, int((x1 - x0) * zoom)),
-                        max(1, int((y1 - y0) * zoom)),
-                    )
+            texts = []
+            for index, x, y, offset, rotation, text, pix in rendered:
+                page_image = QImage(
+                    pix.samples, pix.width, pix.height, pix.stride, QImage.Format.Format_RGB888,
+                )
+                painter.drawImage(round(x * zoom), round(y * zoom), page_image)
+                texts.append((text, x, y))
+                painter.save()
+                painter.translate(round(x * zoom), round(y * zoom))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(color)
+                for highlight in self.match.highlights:
+                    if highlight.page_index != index:
+                        continue
+                    for x0, y0, x1, y1 in highlight.rectangles:
+                        rectangle = fitz.Rect(x0, y0, x1, y1)
+                        rectangle += (offset.x, offset.y, offset.x, offset.y)
+                        x0, y0, x1, y1 = rectangle * rotation
+                        painter.drawRect(
+                            int(x0 * zoom),
+                            int(y0 * zoom),
+                            max(1, int((x1 - x0) * zoom)),
+                            max(1, int((y1 - y0) * zoom)),
+                        )
+                painter.restore()
             painter.end()
+            page_text = merge_page_texts(texts) if paired else texts[0][0]
         except (fitz.FileDataError, fitz.EmptyFileError, OSError, ValueError):
             self.signals.failed.emit(self.request_id)
             return
@@ -130,6 +188,9 @@ class PreviewRenderWorker(QRunnable):
 
 
 class PdfPreview(QWidget):
+    rendered = Signal()
+    match_shown = Signal(str, object)
+
     def __init__(self, parent: QWidget | None = None, *, passwords: PdfPasswords | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("pdfPreview")
@@ -141,10 +202,14 @@ class PdfPreview(QWidget):
         self._zoom = 1.4
         self._fit_width = True
         self._fit_page = False
+        self._presentation_mode = False
+        self._layout_mode = "single"
         self._language = "en"
         self._highlight_color = "#ffe128"
         self._request_id = 0
         self._page_ready = False
+        self._displayed_page = None
+        self._last_render_key = None
         self._pending_png: tuple[QImage, QByteArray] | None = None
         self._copy_attempts = 0
         self._copy_timer = QTimer(self)
@@ -168,41 +233,40 @@ class PdfPreview(QWidget):
         self.select_text_button.setChecked(True)
         self.copy_page_button = SettingsButton("copy_page")
         self.page_label = QLabel()
-        toolbar = QHBoxLayout()
-        toolbar.setContentsMargins(0, 0, 0, 0)
-        toolbar.setSpacing(SettingsButton.SPACING)
-        toolbar.addWidget(self.previous_button)
-        toolbar.addWidget(self.next_button)
-        toolbar.addWidget(self.page_label)
-        self.toolbar_separators = []
 
-        def add_separator() -> None:
-            separator = QFrame()
-            separator.setFrameShape(QFrame.Shape.VLine)
-            separator.setFixedWidth(13)
-            separator.setFixedHeight(20)
-            separator.setStyleSheet("border: 0; background: palette(mid); margin: 0 6px;")
-            toolbar.addWidget(separator)
-            self.toolbar_separators.append(separator)
-
-        add_separator()
-        toolbar.addStretch()
-        toolbar.addWidget(self.select_text_button)
-        toolbar.addWidget(self.copy_page_button)
-        add_separator()
-        toolbar.addWidget(self.zoom_out_button)
-        toolbar.addWidget(self.zoom_in_button)
-        toolbar.addWidget(self.fit_button)
-        toolbar.addWidget(self.fit_page_button)
-        toolbar.addWidget(self.trim_box_button)
+        self.status_controls = QWidget(self)
+        self.status_controls.setObjectName("previewStatusControls")
+        status_layout = QHBoxLayout(self.status_controls)
+        status_layout.setContentsMargins(0, 0, 0, 0)
+        status_layout.setSpacing(SettingsButton.SPACING)
+        for button in (self.zoom_out_button, self.zoom_in_button, self.fit_button, self.fit_page_button):
+            status_layout.addWidget(button)
+        status_layout.addSpacing(8)
+        status_layout.addWidget(self.previous_button)
+        status_layout.addWidget(self.page_label)
+        status_layout.addWidget(self.next_button)
+        self.status_controls.hide()
 
         self.image_label = SelectablePageLabel()
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.scroll_area = QScrollArea()
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll_area.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.scroll_area.setWidget(self.image_label)
         self.scroll_area.setWidgetResizable(False)
+        self.loading_overlay = QWidget(self.scroll_area.viewport())
+        self.loading_overlay.setAutoFillBackground(True)
+        loading_layout = QVBoxLayout(self.loading_overlay)
+        loading_layout.addStretch()
+        self.loading_indicator = BusyIndicator()
+        loading_layout.addWidget(self.loading_indicator, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.loading_label = QLabel()
+        self.loading_label.setWordWrap(True)
+        self.loading_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        loading_layout.addWidget(self.loading_label)
+        loading_layout.addStretch()
+        self.loading_overlay.hide()
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setFocusProxy(self.image_label)
         self.scroll_area.setFocusProxy(self.image_label)
@@ -224,7 +288,6 @@ class PdfPreview(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(toolbar)
         layout.addWidget(self.pages, 1)
 
         self.previous_button.clicked.connect(lambda: self._move_page(-1))
@@ -246,10 +309,10 @@ class PdfPreview(QWidget):
         self._language = language
         self.previous_button.setToolTip(translate(language, "previous_page"))
         self.next_button.setToolTip(translate(language, "next_page"))
-        self.zoom_out_button.setToolTip(translate(language, "zoom_out"))
-        self.zoom_in_button.setToolTip(translate(language, "zoom_in"))
+        self.zoom_out_button.setToolTip(translate(language, "zoom_out") + " (Ctrl+-)")
+        self.zoom_in_button.setToolTip(translate(language, "zoom_in") + " (Ctrl++)")
         self.fit_button.setToolTip(translate(language, "fit"))
-        self.fit_page_button.setToolTip(translate(language, "fit_page"))
+        self.fit_page_button.setToolTip(translate(language, "fit_page") + " (Ctrl+0)")
         self.trim_box_button.setToolTip(translate(language, "trim_box"))
         self.copy_page_button.setToolTip(translate(language, "copy_page"))
         self.image_label.set_language(language)
@@ -265,6 +328,9 @@ class PdfPreview(QWidget):
             self._render()
 
     def clear(self) -> None:
+        self._displayed_page = None
+        self._last_render_key = None
+        self.loading_overlay.hide()
         self.pages.setCurrentWidget(self.scroll_area)
         self._page_ready = False
         self._copy_timer.stop()
@@ -289,7 +355,33 @@ class PdfPreview(QWidget):
         if self.pages.currentWidget() is self.waiting_page:
             self.waiting_label.setText(text)
 
-    def show_match(self, path: str, match: TextMatch) -> None:
+    def view_state(self) -> tuple[bool, bool, float]:
+        return self._fit_width, self._fit_page, self._zoom
+
+    def restore_view(self, state: tuple[bool, bool, float], page: int | None = None) -> None:
+        """Re-apply a saved zoom mode, optionally jumping to a page of the loaded document."""
+        self._fit_width, self._fit_page, self._zoom = state
+        if self._path is None:
+            return
+        if page is not None:
+            self._page_index = page
+        self._update_controls()
+        self._update_page_label()
+        self._render()
+
+    def show_match(self, path: str, match: TextMatch, page: int | None = None) -> None:
+        self.match_shown.emit(path, match)
+        if self._presentation_mode and self._page_ready and self._path is not None:
+            # Swap pages in place: keep the current image on screen until the new
+            # one is ready instead of blanking and flashing a loading overlay.
+            self._path = Path(path)
+            self._match = match
+            self._page_index = match.start_page if page is None else page
+            self._fit_width, self._fit_page = False, True
+            self._update_controls()
+            self._update_page_label()
+            self._render()
+            return
         if self._path == Path(path) and self._match == match:
             if self._page_index != match.start_page:
                 self._page_index = match.start_page
@@ -300,14 +392,19 @@ class PdfPreview(QWidget):
         self.clear()
         self._path = Path(path)
         self._match = match
-        self._page_index = match.start_page
-        self._fit_width = True
-        self._fit_page = False
+        self._page_index = match.start_page if page is None else page
+        self._fit_width = not self._presentation_mode
+        self._fit_page = self._presentation_mode
         self._update_controls()
         self._update_page_label()
         self._render()
 
     def eventFilter(self, watched, event) -> bool:
+        if (watched is self.scroll_area.viewport() and event.type() == QEvent.Type.Resize
+                and (self._fit_width or self._fit_page) and self._path is not None):
+            self._resize_timer.start()
+        if watched is self.scroll_area.viewport() and event.type() == QEvent.Type.Resize:
+            self.loading_overlay.setGeometry(self.scroll_area.viewport().rect())
         if event.type() == QEvent.Type.MouseButtonPress:
             self.image_label.setFocus(Qt.FocusReason.MouseFocusReason)
         if event.type() == QEvent.Type.KeyPress and self._handle_page_key(event):
@@ -332,7 +429,7 @@ class PdfPreview(QWidget):
             super().keyPressEvent(event)
 
     def _move_page(self, delta: int) -> None:
-        target = self._page_index + delta
+        target = spread_neighbor(self._page_index, delta, self._layout_mode)
         if 0 <= target < self._page_count:
             self._page_index = target
             self._update_controls()
@@ -350,9 +447,26 @@ class PdfPreview(QWidget):
         self._fit_page = False
         self._render()
 
-    def _fit_entire_page(self) -> None:
+    def _actual_size(self) -> None:
+        self._fit_width = False
+        self._fit_page = False
+        # PDF units are 1/72 inch; Qt widget dimensions use logical pixels.
+        self._zoom = self.logicalDpiX() / 72.0
+        self._render()
+
+    def _fit_entire_page(self, *, defer: bool = False) -> None:
         self._fit_width = False
         self._fit_page = True
+        if defer:
+            self._resize_timer.start()
+        else:
+            self._render()
+
+    def set_layout_mode(self, mode: str) -> None:
+        """Show one page, facing pages, or facing pages with the first page alone."""
+        if mode not in LAYOUT_MODES or mode == self._layout_mode:
+            return
+        self._layout_mode = mode
         self._render()
 
     def _trim_box_changed(self, _checked: bool) -> None:
@@ -362,14 +476,39 @@ class PdfPreview(QWidget):
         if self._path is None or self._match is None:
             return
         self._resize_timer.stop()
+        self._page_index = spread_start(self._page_index, self._layout_mode)
+        viewport = self.scroll_area.viewport()
+        size = self.scroll_area.maximumViewportSize() if self._fit_page else viewport.size()
+        available_width = max(1, size.width() - 24)
+        available_height = max(1, size.height() - 24)
+        render_key = (
+            self._path, self._match, self._page_index,
+            self._fit_width, self._fit_page,
+            None if self._fit_width or self._fit_page else self._zoom,
+            available_width, available_height, self._highlight_color,
+            self.trim_box_button.isChecked(), self._layout_mode,
+        )
+        if render_key == self._last_render_key:
+            return
+        self._last_render_key = render_key
         self._page_ready = False
         self._request_id += 1
         request_id = self._request_id
         self.image_label.set_page_text(None)
         self._update_controls()
-        viewport = self.scroll_area.viewport()
-        available_width = max(1, viewport.width() - 24)
-        available_height = max(1, viewport.height() - 24)
+        self.loading_label.setText(translate(self._language, 'preview_loading',
+            name=self._path.name, page=self._page_index + 1,
+        ))
+        self.loading_indicator.show()
+        self.loading_overlay.setGeometry(viewport.rect())
+        if self._displayed_page != (self._path, self._page_index) and not (
+            self._presentation_mode and self.image_label.pixmap() is not None
+            and not self.image_label.pixmap().isNull()
+        ):
+            self.loading_overlay.show()
+            self.loading_overlay.raise_()
+        else:
+            self.loading_overlay.hide()
         worker = PreviewRenderWorker(
             request_id,
             self._path,
@@ -383,6 +522,8 @@ class PdfPreview(QWidget):
             self._highlight_color,
             password=self._passwords.get(self._path) if self._passwords is not None else None,
             trim_box=self.trim_box_button.isChecked(),
+            layout_mode=self._layout_mode,
+            background=self.palette().color(QPalette.ColorRole.Window).name(),
         )
         worker.signals.finished.connect(self._render_finished)
         worker.signals.failed.connect(self._render_failed)
@@ -396,6 +537,8 @@ class PdfPreview(QWidget):
         if request_id != self._request_id:
             return
         self._page_count = page_count
+        self._displayed_page = (self._path, self._page_index)
+        self.loading_overlay.hide()
         self._zoom = zoom
         self._page_ready = True
         self.image_label.setPixmap(QPixmap.fromImage(image))
@@ -403,10 +546,17 @@ class PdfPreview(QWidget):
         self.image_label.set_page_text(page_text, zoom)
         self._update_controls()
         self._update_page_label()
+        self.rendered.emit()
 
     def _render_failed(self, request_id: int) -> None:
         self._workers.pop(request_id, None)
         if request_id == self._request_id:
+            self._last_render_key = None
+            self._displayed_page = None
+            self.loading_indicator.hide()
+            self.loading_label.setText(translate(self._language, 'preview_render_failed'))
+            self.loading_overlay.show()
+            self.loading_overlay.raise_()
             self._page_ready = False
             self.image_label.clear()
             self._update_controls()
@@ -445,7 +595,9 @@ class PdfPreview(QWidget):
         if self._path is None:
             self.page_label.clear()
             return
-        page = self._page_index + 1
+        slots = spread_slots(self._page_index, self._page_count or self._page_index + 2, self._layout_mode)
+        pages = [number + 1 for number, _ in slots]
+        page = pages[0] if len(pages) == 1 else f"{pages[0]}–{pages[-1]}"
         total: int | str = self._page_count if self._page_count else "…"
         self.page_label.setText(
             translate(self._language, "page", page=page, total=total)
@@ -458,10 +610,11 @@ class PdfPreview(QWidget):
         key = "select_text" if not has_page or self.image_label.has_text() else "no_selectable_text"
         self.select_text_button.setToolTip(translate(self._language, key))
         self.previous_button.setEnabled(
-            has_page and self._page_count > 0 and self._page_index > 0
+            has_page and self._page_count > 0 and spread_neighbor(self._page_index, -1, self._layout_mode) >= 0
+            and spread_start(self._page_index, self._layout_mode) > 0
         )
         self.next_button.setEnabled(
-            has_page and self._page_index < self._page_count - 1
+            has_page and spread_neighbor(self._page_index, 1, self._layout_mode) < self._page_count
         )
         self.zoom_out_button.setEnabled(has_page)
         self.zoom_in_button.setEnabled(has_page)

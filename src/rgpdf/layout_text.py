@@ -9,6 +9,9 @@ import pymupdf as fitz
 
 from rgpdf.models import CharacterRef, ExtractedDocument
 
+# find_tables() prints a one-time "consider pymupdf_layout" notice to stdout.
+getattr(fitz, "no_recommend_layout", lambda: None)()
+
 
 @dataclass
 class _Line:

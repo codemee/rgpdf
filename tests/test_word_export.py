@@ -158,7 +158,8 @@ def test_export_from_main_window(qtbot, tmp_path, conversion, monkeypatch):
     monkeypatch.setattr(WordExportDialog, 'exec', lambda self: self.DialogCode.Accepted)
     window.export_word_button.click()
     assert window.export_worker is not None
-    assert not window.search_button.isEnabled()
+    assert window.search_button.isEnabled()
+    assert window.search_button.icon_kind == 'cancel'
     assert not window.export_word_button.isEnabled()
     qtbot.waitUntil(lambda: window.export_worker is None)
     assert (output / 'document.pdf').read_bytes().startswith(b'%PDF-test')

@@ -4,6 +4,24 @@
 
 All notable changes are documented here. Immutable releases use `vX.Y.Z`; the moving `latest` tag points to the newest published release.
 
+## 0.1.17 — 2026-12-03
+
+- Fullscreen is now an overlay layer on top of the main window: the window is never resized, so entering/leaving has no flicker, F3 navigation does not flash, and the previous zoom, page and trim state are restored on exit.
+- Fullscreen floating panels: a results panel (F9) that combines the file and command panes, and a tools bar (F8) with copy text/image, TrimBox, highlight color and current/total page. Both are borderless, draggable and resizable.
+- Fullscreen page layouts: single page, two-page spread, and cover + spread (keys 1 / 2 / 3). Fullscreen inherits the trim, selection and highlight settings of the main window.
+- Windows: the tab bar is integrated into the title bar. When the window is narrow, tool groups collapse into a `>>` panel.
+- Regrouped the toolbar with native separators: Word-to-PDF export after Open Folder; highlight color grouped with TrimBox; copy text/image as its own group.
+- Icons are normalized to 18 px, the folder icon is squarer, the trash icon is sharper, the export PDF icon has no arrow, and the combined PDF/Word icons overlap more cleanly.
+- Tightened the margins around the workspace and status bar; silenced the PyMuPDF startup notice.
+- Restored visible text-selection, page-image-copy and TrimBox controls by explicitly enabling their toolbar widget action.
+- Removed same-page fit loading flashes: retain the current image, ignore duplicate render requests and calculate fit without transient scrollbars.
+- Fixed slow F3 document changes: clearing old matches now blocks selection signals and renders only the destination; empty password stores skip filesystem lookups.
+- Merged Search and Cancel into one button. Moved text/image copying and TrimBox to the main toolbar, zoom and page navigation to the status bar, and removed inner result/preview frames.
+- Page rendering immediately shows animated loading feedback with the destination filename and page number.
+- Removed the outer rounded workspace frame and flattened scrollbars.
+- Added F3 / Alt+F3 forward/backward match navigation with confirmation before wrapping across document boundaries.
+- Added Ctrl++/Ctrl+- zoom, Ctrl+0 fit page, and Ctrl+Alt+0 actual size with logical-DPI conversion.
+
 ## 0.1.16 — 2026-11-30
 
 - Widened the macOS title bar's left inset to 80 px so the first toolbar button no longer crowds the green traffic light.

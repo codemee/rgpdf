@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QLocale, QPoint, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QFileSystemWatcher, QLocale, QPoint, QSignalBlocker, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -134,8 +134,6 @@ class FolderTab(QWidget):
         self.export_word_button = SettingsButton("export_pdf")
         self.export_word_button.setEnabled(False)
         self.search_button = SettingsButton("search")
-        self.cancel_button = SettingsButton("cancel")
-        self.cancel_button.setEnabled(False)
         self.progress_bar = SearchProgressBar()
         self.progress_bar.setVisible(False)
         self.status_label = QLabel()
@@ -173,7 +171,6 @@ class FolderTab(QWidget):
         pattern_row.setContentsMargins(0, 0, 0, 0)
         pattern_row.addWidget(self.pattern_edit, 1)
         pattern_row.addWidget(self.search_button)
-        pattern_row.addWidget(self.cancel_button)
         pattern_container = QWidget()
         pattern_container.setLayout(pattern_row)
         self.pattern_label = self._make_label("pattern")
@@ -209,19 +206,29 @@ class FolderTab(QWidget):
         self.settings_toolbar.setMovable(False)
         self.settings_toolbar.setFloatable(False)
         self.settings_toolbar.layout().setSpacing(SettingsButton.SPACING)
-        for button in (
-            self.add_folder_button,
-            self.highlight_button,
-            self.cache_button,
-            self.export_word_button,
-        ):
+        # Tool groups fold into the overflow panel when the title bar runs short of room.
+        self.tool_groups: list[tuple] = [(None, [
             self.settings_toolbar.addWidget(button)
+            for button in (self.add_folder_button, self.export_word_button, self.cache_button)
+        ])]
         self.toolbar_spacer = QWidget()
         self.toolbar_spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.settings_toolbar.addWidget(self.toolbar_spacer)
+        self._spacer_action = self.settings_toolbar.addWidget(self.toolbar_spacer)
+        # The overflow action joins the toolbar only while some groups are folded. Groups
+        # are removed/re-inserted rather than hidden: hiding a QWidgetAction also disables
+        # its widget and would clobber the enabled state this class manages.
+        self.overflow_button = SettingsButton("overflow")
+        self.overflow_button.setObjectName("overflowToolsButton")
+        self.overflow_action = QWidgetAction(self.settings_toolbar)
+        self.overflow_action.setDefaultWidget(self.overflow_button)
+        self.overflow_button.clicked.connect(self._show_overflow)
+        self.overflow_menu = QMenu(self)
+        self.overflow_menu.setObjectName("settingsPanelMenu")
+        self.overflow_menu.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
+        self._visible_tool_groups: int | None = None  # None: every group is in the toolbar
         self.more_button = SettingsButton("more")
         self.more_button.setObjectName("moreSettingsButton")
-        self.settings_toolbar.addWidget(self.more_button)
+        self._more_action = self.settings_toolbar.addWidget(self.more_button)
         self.settings_menu = QMenu(self)
         self.settings_menu.setObjectName("settingsPanelMenu")
         self.settings_menu.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
@@ -293,6 +300,12 @@ class FolderTab(QWidget):
         self.match_list.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.preview = PdfPreview(passwords=self._pdf_passwords)
         self.preview.set_highlight_color(self.highlight_color.name())
+        before = self._spacer_action  # keep controls ahead of the spacer
+        toolbar = self.settings_toolbar
+        for buttons in ((self.preview.select_text_button, self.preview.copy_page_button),
+                        (self.preview.trim_box_button, self.highlight_button)):
+            separator = toolbar.insertSeparator(before)
+            self.tool_groups.append((separator, [toolbar.insertWidget(before, button) for button in buttons]))
         self.file_group.setLayout(self._single_widget_layout(self.file_list))
         self.match_group.setLayout(self._single_widget_layout(self.match_list))
         self.preview_group.setLayout(self._single_widget_layout(self.preview))
@@ -321,7 +334,7 @@ class FolderTab(QWidget):
         self.main_splitter.setSizes([620, 660])
 
         root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(12, 8, 12, 12)
+        root_layout.setContentsMargins(0, 8, 0, 0)
         root_layout.addWidget(self.highlight_panel)
         root_layout.addWidget(self.main_splitter, 1)
         self.setObjectName("folderTab")
@@ -336,6 +349,15 @@ class FolderTab(QWidget):
         self._pending_timer.setInterval(150)
         self._pending_timer.timeout.connect(self._refresh_pending_preview)
         self._pending_timer.start()
+
+    def detach_results(self) -> QSplitter:
+        """Hand the files/matches panes to a floating panel (fullscreen layer)."""
+        self.left_panel.layout().removeWidget(self.result_splitter)
+        return self.result_splitter
+
+    def attach_results(self) -> None:
+        self.left_panel.layout().addWidget(self.result_splitter, 1)
+        self.result_splitter.show()
 
     @staticmethod
     def _single_widget_layout(widget: QWidget) -> QVBoxLayout:
@@ -367,10 +389,98 @@ class FolderTab(QWidget):
     def _refresh_settings_panel(self):
         self.settings_panel_title.setText(self.t("settings"))
         self.more_button.setToolTip(self.t("settings"))
+        self.overflow_button.setToolTip(self.t("more_tools"))
         self.settings_panel_labels["language"].setText(self.language_button.toolTip())
         self.settings_panel_labels["theme"].setText(self.theme_button.toolTip())
         state = self.t("enabled" if self.context_menu_button.isChecked() else "disabled")
         self.settings_panel_labels["context"].setText(f"{self.t('context_title')}：{state}")
+
+    TOOL_SEPARATOR_WIDTH = 6  # Matches the toolbar's ::separator metrics.
+
+    @property
+    def visible_tool_groups(self) -> int:
+        return len(self.tool_groups) if self._visible_tool_groups is None else self._visible_tool_groups
+
+    def tools_width(self, visible: int) -> int:
+        """Toolbar width with the first ``visible`` groups, spacer, optional ``>>`` and settings."""
+        button = SettingsButton.BUTTON_SIZE
+        items = [0]  # spacer
+        for index, (separator, actions) in enumerate(self.tool_groups[:visible]):
+            if separator is not None:
+                items.append(self.TOOL_SEPARATOR_WIDTH)
+            items.extend(button for _ in actions)
+        if visible < len(self.tool_groups):
+            items.append(button)  # overflow
+        items.append(button)  # settings
+        return 2 * SettingsButton.PADDING + sum(items) + SettingsButton.SPACING * (len(items) - 1)
+
+    def fit_tools(self, available: int) -> None:
+        """Keep as many leading tool groups as fit in ``available`` px; fold the rest into ``>>``."""
+        visible = len(self.tool_groups)
+        while visible > 0 and self.tools_width(visible) > available:
+            visible -= 1
+        self._set_tool_groups(visible)
+
+    def _set_tool_groups(self, visible: int) -> None:
+        if visible == self.visible_tool_groups:
+            return
+        toolbar = self.settings_toolbar
+        for separator, actions in self.tool_groups:
+            if separator is not None:
+                toolbar.removeAction(separator)
+            for action in actions:
+                toolbar.removeAction(action)
+        toolbar.removeAction(self.overflow_action)
+        for separator, actions in self.tool_groups[:visible]:
+            if separator is not None:
+                toolbar.insertAction(self._spacer_action, separator)
+            for action in actions:
+                toolbar.insertAction(self._spacer_action, action)
+        if visible < len(self.tool_groups):
+            toolbar.insertAction(self._more_action, self.overflow_action)
+        else:
+            self.overflow_menu.hide()
+        self._visible_tool_groups = visible
+
+    def _show_overflow(self) -> None:
+        if self.overflow_menu.isVisible():
+            self.overflow_menu.hide()
+            return
+        panel = QWidget()
+        panel.setObjectName("settingsPanel")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(SettingsButton.SPACING)
+        for index, (_separator, actions) in enumerate(self.tool_groups[self.visible_tool_groups:]):
+            if index:
+                divider = QFrame()
+                divider.setObjectName("settingsPanelDivider")
+                divider.setFixedHeight(1)
+                layout.addWidget(divider)
+            row = QHBoxLayout()
+            row.setSpacing(SettingsButton.SPACING)
+            for action in actions:
+                row.addWidget(self._overflow_clone(action.defaultWidget()))
+            row.addStretch()
+            layout.addLayout(row)
+        self.overflow_menu.clear()
+        action = QWidgetAction(self.overflow_menu)
+        action.setDefaultWidget(panel)
+        self.overflow_menu.addAction(action)
+        right = self.overflow_button.mapTo(self.settings_toolbar, QPoint(self.overflow_button.width(), 0)).x()
+        point = QPoint(right - self.overflow_menu.sizeHint().width(), self.settings_toolbar.height())
+        self.overflow_menu.popup(self.settings_toolbar.mapToGlobal(point))
+
+    def _overflow_clone(self, original: SettingsButton) -> SettingsButton:
+        """Mirror a folded tool; clicks go to the original so all state stays in one place."""
+        clone = SettingsButton(original.icon_kind, checkable=original.isCheckable())
+        clone.icon_foreground = original.icon_foreground
+        clone.setToolTip(original.toolTip())
+        clone.setEnabled(original.isEnabled())
+        clone.setChecked(original.isChecked())
+        clone.clicked.connect(original.click)
+        clone.clicked.connect(self.overflow_menu.hide)
+        return clone
 
     def _show_settings_panel(self):
         if self.settings_menu.isVisible():
@@ -400,6 +510,7 @@ class FolderTab(QWidget):
     @staticmethod
     def _result_table() -> QTreeWidget:
         table = QTreeWidget()
+        table.setFrameShape(QFrame.Shape.NoFrame)
         table.setColumnCount(2)
         # Honor each column's resize mode instead of stretching the final column.
         table.header().setStretchLastSection(False)
@@ -433,8 +544,7 @@ class FolderTab(QWidget):
 
     def _connect_signals(self) -> None:
         self.browse_button.clicked.connect(self._choose_folder)
-        self.search_button.clicked.connect(self._start_search)
-        self.cancel_button.clicked.connect(self._cancel_search)
+        self.search_button.clicked.connect(self._search_or_cancel)
         self.pattern_edit.returnPressed.connect(self._start_search)
         self.stem_filter_edit.returnPressed.connect(self._start_search)
         self.stem_filter_edit.editingFinished.connect(self._save_stem_filter)
@@ -500,8 +610,7 @@ class FolderTab(QWidget):
         self._refresh_settings_buttons()
         self.highlight_panel_label.setText(self.t("common_colors"))
         self.custom_color_button.setToolTip(self.t("custom_color"))
-        self.search_button.setToolTip(self.t("search"))
-        self.cancel_button.setToolTip(self.t("cancel"))
+        self.search_button.setToolTip(self.t("cancel" if self.is_busy() else "search"))
         self.file_group.setTitle(self.t("files"))
         self.match_group.setTitle(self.t("matches"))
         self.file_list.setHeaderLabels([self.t("filename"), self.t("count")])
@@ -534,7 +643,8 @@ class FolderTab(QWidget):
         self._export_paths = []
         self.export_word_button.setEnabled(False)
         valid = self._folder_available()
-        self.search_button.setEnabled(not self.is_busy() and valid)
+        if not self.is_busy():
+            self.search_button.setEnabled(valid)
         if self.folder_edit.text() and not valid and not self.is_busy():
             self._set_status(self.t("folder_missing"))
         self._word_scan_timer.start()
@@ -684,15 +794,21 @@ class FolderTab(QWidget):
         self.worker = worker
         self.thread_pool.start(worker)
 
+    def _search_or_cancel(self) -> None:
+        if self.is_busy():
+            self._cancel_search()
+        else:
+            self._start_search()
+
     def _cancel_search(self) -> None:
         if self.export_worker is not None:
             self.export_worker.cancel()
-            self.cancel_button.setEnabled(False)
+            self.search_button.setEnabled(False)
         if self.worker is not None:
             self.worker.cancel()
             if self._password_dialog is not None:
                 self._password_dialog.reject()
-            self.cancel_button.setEnabled(False)
+            self.search_button.setEnabled(False)
 
     def _request_pdf_password(self, owner: SearchWorker, request: PdfPasswordRequest) -> None:
         if self._closing or self.worker is not owner or owner.cancel_event.is_set():
@@ -732,15 +848,14 @@ class FolderTab(QWidget):
             self.recursive_button,
             self.scope_button,
             self.cache_button,
-            self.search_button,
         ):
             widget.setEnabled(not active)
-        self.cancel_button.setEnabled(active)
         key = "export_cancel" if self.export_worker is not None else "cancel"
-        self.cancel_button.setToolTip(self.t(key))
+        self.search_button.set_icon_kind("cancel" if active else "search")
+        self.search_button.setToolTip(self.t(key if active else "search"))
         self.cache_button.setEnabled(not active and not self.host.any_busy())
         self.export_word_button.setEnabled(not active and bool(self._export_paths))
-        self.search_button.setEnabled(not active and self._folder_available())
+        self.search_button.setEnabled(active or self._folder_available())
 
         self.changed.emit()
 
@@ -881,8 +996,9 @@ class FolderTab(QWidget):
         if select_first and self.file_list.currentItem() is None:
             self.file_list.setCurrentItem(item)
 
-    def _file_selected(self, item: QTreeWidgetItem | None, _previous=None) -> None:
-        self.match_list.clear()
+    def _file_selected(self, item: QTreeWidgetItem | None, _previous=None, *, match_row: int = 0) -> None:
+        with QSignalBlocker(self.match_list):
+            self.match_list.clear()
         self.preview.clear()
         row = self.file_list.indexOfTopLevelItem(item) if item is not None else -1
         if row < 0 or row >= len(self.documents):
@@ -891,11 +1007,44 @@ class FolderTab(QWidget):
         for index, match in enumerate(document.matches):
             self._append_match(match, index, select_first=False)
         if self.match_list.topLevelItemCount():
-            self.match_list.setCurrentItem(self.match_list.topLevelItem(0))
+            self.match_list.setCurrentItem(self.match_list.topLevelItem(match_row))
 
         if isinstance(document, PreliminaryDocument) and not document.matches:
             self.preview.show_pending(self.t("preview_queued", ahead=0))
             self._refresh_pending_preview()
+
+    def next_match(self, direction: int = 1) -> None:
+        targets = [
+            (file_row, match_row)
+            for file_row, document in enumerate(self.documents)
+            for match_row in range(len(document.matches))
+        ]
+        if not targets:
+            return
+        current = (
+            self.file_list.indexOfTopLevelItem(self.file_list.currentItem()),
+            self.match_list.indexOfTopLevelItem(self.match_list.currentItem()),
+        )
+        index = targets.index(current) + direction if current in targets else (0 if direction > 0 else len(targets) - 1)
+        if not 0 <= index < len(targets):
+            key = 'wrap_to_first' if direction > 0 else 'wrap_to_last'
+            answer = QMessageBox.question(
+                self.window(), self.t('match_navigation'), self.t(key),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        file_row, match_row = targets[index % len(targets)]
+        file_item = self.file_list.topLevelItem(file_row)
+        if self.file_list.currentItem() is not file_item:
+            with QSignalBlocker(self.file_list):
+                self.file_list.setCurrentItem(file_item)
+            self._file_selected(file_item, match_row=match_row)
+            self.file_list.scrollToItem(file_item)
+        item = self.match_list.topLevelItem(match_row)
+        self.match_list.setCurrentItem(item)
+        self.match_list.scrollToItem(item)
 
     def _append_match(self, match, index: int, *, select_first: bool = True) -> None:
         if isinstance(match, PreliminaryMatch):
