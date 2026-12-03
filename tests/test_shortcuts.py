@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QMessageBox
@@ -17,7 +18,9 @@ def window(qtbot, tmp_path):
     window.resize(1100, 740)
     window.show()
     window.activateWindow()
-    qtbot.waitUntil(window.isActiveWindow)
+    qtbot.waitUntil(window.isVisible)
+    if sys.platform != 'darwin':  # Headless macOS runners never activate windows.
+        qtbot.waitUntil(window.isActiveWindow)
     qtbot.wait(150)  # Finish initial native show/resize notifications.
     yield window
     window.close()
