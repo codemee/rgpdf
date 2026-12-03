@@ -99,6 +99,7 @@ def open_viewer(window, qtbot, key=Qt.Key.Key_F11):
 
 
 @pytest.mark.parametrize('maximized,exit_key', [(False, Qt.Key.Key_F11), (True, Qt.Key.Key_Escape)])
+@pytest.mark.skipif(sys.platform == 'darwin', reason='Headless macOS runners cannot activate windows or report stable DPI.')
 def test_fullscreen_layer_leaves_main_window_untouched(window, qtbot, maximized, exit_key):
     if maximized:
         window.showMaximized()
@@ -117,6 +118,7 @@ def test_fullscreen_layer_leaves_main_window_untouched(window, qtbot, maximized,
     assert not preview._fit_page and preview._zoom == 2.0
 
 
+@pytest.mark.skipif(sys.platform == 'darwin', reason='Headless macOS runners cannot activate windows or report stable DPI.')
 def test_fullscreen_match_navigation(window, qtbot, tmp_path, monkeypatch):
     tab = window.current_tab
     monkeypatch.setattr(tab.preview, 'show_match', lambda *_: None)
@@ -137,6 +139,7 @@ def test_fullscreen_match_navigation(window, qtbot, tmp_path, monkeypatch):
     assert window._full_screen_requested
 
 
+@pytest.mark.skipif(sys.platform == 'darwin', reason='Headless macOS runners cannot activate windows or report stable DPI.')
 def test_fullscreen_fits_page_and_keeps_normal_zoom(window, qtbot, tmp_path):
     path = tmp_path / 'one-inch.pdf'
     with fitz.open() as document:
@@ -264,6 +267,7 @@ def test_fit_keeps_current_image_and_skips_duplicate_render(window, qtbot, tmp_p
     assert preview.image_label.height() <= preview.scroll_area.viewport().height()
 
 
+@pytest.mark.skipif(sys.platform == 'darwin', reason='Headless macOS runners cannot activate windows or report stable DPI.')
 def test_closing_layer_restores_zoom_changed_by_f3(window, qtbot):
     preview = window.current_tab.preview
     preview._fit_width, preview._fit_page, preview._zoom = False, False, 2.0
@@ -274,6 +278,7 @@ def test_closing_layer_restores_zoom_changed_by_f3(window, qtbot):
     assert preview.view_state() == (False, False, 2.0)
 
 
+@pytest.mark.skipif(sys.platform == 'darwin', reason='Headless macOS runners cannot activate windows or report stable DPI.')
 def test_fullscreen_results_panel_moves_panes_and_returns_them(window, qtbot):
     tab = window.current_tab
     viewer = open_viewer(window, qtbot)
@@ -292,6 +297,7 @@ def test_fullscreen_results_panel_moves_panes_and_returns_them(window, qtbot):
     assert tab.result_splitter.isVisible()
 
 
+@pytest.mark.skipif(sys.platform == 'darwin', reason='Headless macOS runners cannot activate windows or report stable DPI.')
 def test_fullscreen_tools_bar_hosts_preview_tools_and_toggles(window, qtbot):
     viewer = open_viewer(window, qtbot)
     bar = viewer.tools_bar
