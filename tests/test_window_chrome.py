@@ -31,7 +31,11 @@ def window(qtbot, tmp_path):
     qtbot.addWidget(value)
     value.resize(1100, 740)
     value.show()
-    qtbot.wait(20)
+    # Qt finishes the initial native show asynchronously; a window maximized
+    # before activation settles is restored to its creation geometry (~40 ms later).
+    value.activateWindow()
+    qtbot.waitUntil(value.isActiveWindow, timeout=3000)
+    qtbot.wait(200)
     yield value
     value.close()
     qtbot.waitUntil(lambda: not value.isVisible())
