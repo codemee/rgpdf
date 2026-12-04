@@ -321,6 +321,8 @@ def test_application_icon_is_available() -> None:
     assert not pdf_logo().defaultSize().isEmpty()
     assert not icon.isNull()
     assert not icon.pixmap(64, 64).isNull()
+    mac = application_icon(macos=True)
+    assert not mac.isNull() and not mac.pixmap(64, 64).isNull()
 
 
 def test_preview_renders_selected_match_asynchronously(qtbot, tmp_path) -> None:

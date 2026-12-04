@@ -257,7 +257,13 @@ def run_application(arguments, *, instance=None, on_ready=None) -> int:
     app.setApplicationName("rgPDF")
     app.setApplicationDisplayName("rgPDF")
     app.setOrganizationName("rgpdf")
-    app.setWindowIcon(application_icon())
+    # macOS: the packaged .app's Dock icon comes from its .icns, which stays the
+    # same size in every state; overriding it at runtime changes its size while
+    # running. Source runs use the same squircle artwork instead of Python's icon.
+    if sys.platform != 'darwin':
+        app.setWindowIcon(application_icon())
+    elif not getattr(sys, 'frozen', False):
+        app.setWindowIcon(application_icon(macos=True))
     app.setStyle("Fusion")
     app.setStyleSheet(BASE_STYLE)
 

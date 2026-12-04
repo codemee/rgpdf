@@ -4,6 +4,10 @@
 
 All notable changes are documented here. Immutable releases use `vX.Y.Z`; the moving `latest` tag points to the newest published release.
 
+## 0.1.18 — 2026-12-04
+
+- macOS app icon now sits on an Apple-template squircle like system apps, and the packaged app no longer overrides its Dock icon at runtime, so the icon size no longer changes while running.
+
 ## 0.1.17 — 2026-12-03
 
 - Fullscreen is now an overlay layer on top of the main window: the window is never resized, so entering/leaving has no flicker, F3 navigation does not flash, and the previous zoom, page and trim state are restored on exit.

@@ -46,7 +46,8 @@ class MainWindow(QMainWindow):
         if self.theme_preference not in self.THEME_CYCLE:
             self.theme_preference = 'system'
         self.highlight_color = QColor(self.settings.value('appearance/highlight_color', '#ffe128', type=str))
-        self.setWindowIcon(application_icon())
+        if sys.platform != 'darwin':  # macOS keeps the application (Dock) icon
+            self.setWindowIcon(application_icon())
         self.setAcceptDrops(True)
         self.tabs = FolderTabs(FolderTabBar())
         self.tabs.setObjectName('folderTabs')

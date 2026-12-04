@@ -10,8 +10,9 @@ from PySide6.QtGui import QIcon
 from PySide6.QtSvg import QSvgRenderer
 
 
-def application_icon() -> QIcon:
-    icon_path = files("rgpdf").joinpath("assets", "rgpdf.svg")
+def application_icon(*, macos: bool = False) -> QIcon:
+    name = "rgpdf-macos.png" if macos else "rgpdf.svg"
+    icon_path = files("rgpdf").joinpath("assets", name)
     return QIcon(str(icon_path))
 
 
