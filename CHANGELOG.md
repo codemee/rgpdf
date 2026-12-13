@@ -13,6 +13,7 @@ All notable changes are documented here. Immutable releases use `vX.Y.Z`; the mo
 - Conversion progress in the preview pane and status bar while a built-in conversion runs: starting the converter, loading the document, then "page x/y".
 - The Word converter button uses the letters A / C / F; long descriptions in the Settings panel now wrap instead of being cut off.
 - Highlights are now painted as one merged shape with outward-rounded edges, so adjacent characters no longer show 1 px seams.
+- Fixed the built-in Word converter failing on every file (`ooxml-r2: TypeError: Importing a module script failed`) in a fresh checkout: the renderer modules in `src/rgpdf/assets/ooxml/dist/` were never committed because `.gitignore` excluded every `dist/` folder. The folder is now un-ignored and committed (DOCX-only subset, about 8.4 MB). Checked on macOS by converting the sample document from a source run; the packaged macOS App is still unverified.
 ## 0.1.18 — 2026-12-04
 
 - macOS app icon now sits on an Apple-template squircle like system apps, and the packaged app no longer overrides its Dock icon at runtime, so the icon size no longer changes while running.

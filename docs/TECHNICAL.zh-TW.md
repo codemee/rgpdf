@@ -51,7 +51,7 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 | --- | --- |
 | `word_conversion.py` | 轉換模式（`auto`、`office`、`builtin`、`builtin-fast`；`set_converter_mode`）、`_OoxmlConverter`（父行程端）、快取名稱 `ooxml-r2`／`ooxml-fast-r2`（輸出改變時請提高後綴） |
 | `ooxml_worker.py` | 子行程：隱藏的 pywebview 視窗、本機 HTTP 伺服器、組合 PDF |
-| `assets/ooxml/` | 內附 `@silurus/ooxml` 0.91.2 的 `dist/`（僅 DOCX；MIT，附其聲明）；由 `converter.html` 驅動 |
+| `assets/ooxml/` | 內附 `@silurus/ooxml` 0.91.2 的 `dist/`（僅 DOCX，約 8.4 MB：`docx.mjs` 與 `docx-source-worker.mjs` 的遞迴相依，加上 wasm 解析器與 render worker；MIT，附其聲明）；由 `converter.html` 驅動。根目錄 `.gitignore` 會忽略 `dist/`，因此為此資料夾加了例外——少了它，取得的原始碼只有 `converter.html` 而沒有模組，每次轉換都會以 `Importing a module script failed` 失敗。更動檔案後請以 `uv run rgpdf --ooxml-worker src/rgpdf/assets/ooxml/warm.docx OUT.pdf` 確認 |
 | `conversion_service.py` | 記錄執行中項目的（已轉頁數、總頁數；總頁數 `-1` 表示 worker 啟動中、`0` 表示載入文件、`n` 表示逐頁算圖）；`progress()`／`running()` 供預覽區與狀態列使用 |
 
 **行程模型。** worker 以 `python -m rgpdf.ooxml_worker` 執行（封裝版為 `rgpdf.exe --ooxml-worker`，在 `bootstrap.main` 解析參數前分派）。它從隨機的 `127.0.0.1` 埠提供資源與輸入檔，並在隱藏的系統 Web 視圖（Windows 為 WebView2）中載入。行程間用原始的 stdin／stdout 檔案描述子傳送 JSON 行（`pythonw` 下 `sys.stdout` 為 `None`）：`ready`、`begin`、`progress`、`done`、`error`。`word_conversion_session()` 讓每個轉換執行緒共用一個 `_OoxmlConverter`，所以一次搜尋只啟動一次 Web 視圖；閒置 90 秒後結束，取消、逾時或任何錯誤都會強制結束，不會在狀態不明時重用。
