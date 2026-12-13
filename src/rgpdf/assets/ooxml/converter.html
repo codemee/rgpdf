@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<script type="module">
+// Converts the document served at /__input.docx. Started by the Python worker through
+// window.__convert(options); every page is reported through window.pywebview.api.
+async function convert(options) {
+  const api = window.pywebview.api;
+  let doc = null;
+  try {
+    const { DocxDocument } = await import('./dist/docx.mjs');
+    const buf = await (await fetch('/__input.docx', { cache: 'no-store' })).arrayBuffer();
+    doc = await DocxDocument.load(buf);
+    await doc.waitUntilLayoutComplete();
+    await api.begin(doc.pageCount);
+    const mime = options.format === 'jpeg' ? 'image/jpeg' : 'image/png';
+    for (let i = 0; i < doc.pageCount; i++) {
+      const { widthPt, heightPt } = doc.pageSize(i);
+      const cssW = widthPt * 96 / 72;
+      const canvas = document.createElement('canvas');
+      await doc.renderPage(canvas, i, { width: cssW, dpr: options.scale });
+      const runs = await doc.collectPageRuns(i, { width: cssW });
+      // Synchronous on purpose: canvas.toBlob is throttled in a hidden window (~1 s per page).
+      const b64 = canvas.toDataURL(mime, options.jpeg_quality).split(',')[1];
+      const slim = runs.filter(r => r.text).map(r => ({
+        t: r.text, x: r.x, y: r.y, w: r.w, h: r.h, fs: r.fontSize,
+        hb: r.highlightBounds || null,
+        c: (r.clusterBoxes || []).map(c => [c.start, c.end, c.x, c.width]),
+      }));
+      await api.page(i, widthPt, heightPt, cssW, b64, JSON.stringify(slim));
+    }
+    await api.done('');
+  } catch (e) {
+    await api.done(String((e && e.stack) || e));
+  } finally {
+    try { doc && doc.destroy(); } catch (_) { /* already released */ }
+  }
+}
+window.__convert = convert;
+window.addEventListener('pywebviewready', () => window.pywebview.api.ready());
+</script>

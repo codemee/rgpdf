@@ -4,6 +4,11 @@
 
 All notable changes are documented here. Immutable releases use `vX.Y.Z`; the moving `latest` tag points to the newest published release.
 
+## Unreleased
+
+- Optional built-in Word converter: `.docx` can be searched and previewed without Microsoft Word or LibreOffice (install the `builtin-word` extra). A new Word converter button in the Settings panel cycles Auto, Word/LibreOffice only, Built-in, and Built-in (fast); each keeps its own cache.
+- Conversion progress ("page x/y") in the preview pane and status bar while a built-in conversion runs.
+- Highlights are now painted as one merged shape with outward-rounded edges, so adjacent characters no longer show 1 px seams.
 ## 0.1.18 — 2026-12-04
 
 - macOS app icon now sits on an Apple-template squircle like system apps, and the packaged app no longer overrides its Dock icon at runtime, so the icon size no longer changes while running.

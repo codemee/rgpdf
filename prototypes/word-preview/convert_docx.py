@@ -11,7 +11,9 @@ HEIGHT_EM, SHIFT_EM, INSET = 1.1, 0.07, 0.03   # highlight block: height/font si
 src, dst = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 
 class H(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, *a): pass
+    def log_message(self, fmt, *a):
+        import os
+        if os.environ.get("WV_TRACE"): open(os.environ["WV_TRACE"], "a").write(a[0] + "\n")
     def translate_path(self, path):
         if path.split("?")[0] == "/__input.docx": return str(src)
         return super().translate_path(path)
@@ -21,7 +23,8 @@ class Api:
         self._pdf = fitz.open(); self._font = fitz.Font("cjk"); self._err = None
         self._t0 = time.perf_counter(); self.dumped = []
     def begin(self, n): print(f"pages={n}", flush=True)
-    def page(self, i, wpt, hpt, css_w, cw, ch, b64, runs_json):
+    def page(self, i, wpt, hpt, css_w, cw, ch, b64, runs_json, st=''):
+        t_in=time.perf_counter()
         png = base64.b64decode(b64); runs = json.loads(runs_json)
         if i == 0: print(f"canvas {cw}x{ch}, cssW={css_w:.1f}, first runs:", runs[:3], flush=True)
         page = self._pdf.new_page(width=wpt, height=hpt)
@@ -49,7 +52,7 @@ class Api:
                 p = fitz.Point(x, origin_y)
                 page.insert_text(p, ch_, fontname="inv", fontsize=fs_eff, render_mode=3,
                                  morph=(p, fitz.Matrix(sx, 1)))
-        print(f"page {i} ok runs={len(runs)} t={time.perf_counter()-self._t0:.1f}s", flush=True)
+        print(f"page {i} js[render/collect/encode]={st} py={time.perf_counter()-t_in:.2f}s t={time.perf_counter()-self._t0:.1f}s", flush=True)
     def done(self, err):
         self._err = err or None
         if err: print("JS ERROR", err, flush=True)
@@ -60,5 +63,7 @@ class Api:
 
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(H, directory=str(ROOT)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
-webview.create_window("conv", f"http://127.0.0.1:{srv.server_port}/converter.html", hidden=True, js_api=Api())
+webview.create_window("conv", f"http://127.0.0.1:{srv.server_port}/converter.html?"+__import__("os").environ.get("WV_QS",""), hidden=True, js_api=Api())
 webview.start()
+
+

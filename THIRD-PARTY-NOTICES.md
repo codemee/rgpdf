@@ -49,6 +49,26 @@ existing Microsoft Word installation; Microsoft Word itself is not included.
 - Project: <https://github.com/mhammond/pywin32>
 - License: <https://github.com/mhammond/pywin32/blob/main/win32/License.txt>
 
+## @silurus/ooxml (optional built-in Word converter)
+
+Copyright (c) 2026 Yuki Yokotani. MIT License.
+
+The built-in Word converter bundles the DOCX parts of the `@silurus/ooxml` 0.91.2
+distribution in `src/rgpdf/assets/ooxml/` (license and the project's own third-party
+notices are kept next to it, in `LICENSE` and `THIRD_PARTY_NOTICES.md`).
+
+- Project: <https://github.com/yukiyokotani/office-open-xml-viewer>
+- License: <https://opensource.org/license/mit>
+
+## pywebview (optional `builtin-word` extra)
+
+Copyright (c) 2014-2017, Roman Sirokov. BSD 3-Clause License. Installed on request
+with its own dependencies (for example pythonnet on Windows); it is not part of the
+default installation.
+
+- Project: <https://pywebview.flowrl.com/>
+- Source: <https://github.com/r0x0r/pywebview>
+- License: <https://opensource.org/license/bsd-3-clause>
 ## Release source availability
 
 Binary distributors must provide the complete corresponding source for the

@@ -24,7 +24,7 @@ On Windows, the main toolbar doubles as the title bar, with the tab bar integrat
 
 Click the preview page or its surrounding blank area to focus it, then use Left/Right or Page Up/Page Down to browse pages. The search target, file, match, and preview panes emphasize their border when they contain keyboard focus. Clicking the same match again returns to its first page after browsing elsewhere; clicking it on that page avoids reloading. A subtle thin divider sits below the tab row.
 
-rgPDF searches existing PDF text layers and can display preliminary DOCX text matches immediately. Official Word verification and page previews require Microsoft Word (Windows), LibreOffice, or a valid cached PDF. rgPDF never runs document macros, performs OCR, or modifies source files.
+rgPDF searches existing PDF text layers and can display preliminary DOCX text matches immediately. Official Word verification and page previews require Microsoft Word (Windows), LibreOffice, a valid cached PDF, or the optional [built-in converter](#word-converter). rgPDF never runs document macros, performs OCR, or modifies source files.
 
 Word search displays preliminary DOCX text matches marked unconfirmed, without page numbers, then replaces them with PDF-confirmed passages, counts, pages, and highlights. All tabs share one FIFO Word-to-PDF queue, merging requests for the same source and bypassing the queue for valid caches. Waiting for conversion never stops searching other files or tabs. Selecting a pending result shows an animated waiting/converting/verifying preview, updated automatically when ready. Preliminary false positives are removed. Legacy `.doc`, unsupported content, or unreadable text may require PDF verification before results are available. Opening folders does not start searches or conversion. Cancelling one tab releases only its requests and preserves conversions needed by other tabs.
 
@@ -123,6 +123,23 @@ if total size exceeds 500 MB. Use **Cancel** to stop a search.
 
 The file list sits above the match list on the left, each using the full left-pane width. Drag their divider to adjust heights; the page preview remains on the right.
 
+### Word converter
+
+By default rgPDF converts Word documents to PDF with Microsoft Word or LibreOffice. You can also enable the optional **built-in converter**, which turns a `.docx` into a searchable PDF without Word or LibreOffice; search, preview, and highlights then work exactly as with any PDF. It is an approximation: legacy `.doc` is not supported, and pagination or complex layouts may differ from Word. Switch back to Word at any time if a result looks wrong.
+
+The **Word converter** button in the Settings panel (the "…" menu) cycles through:
+
+| Icon | Mode | Behavior |
+| --- | --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/dark/converter_auto.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/converter_auto.png" width="34" height="34" alt="Auto"></picture> | Auto (default) | Word first, then LibreOffice, and the built-in converter only when neither is available |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/dark/scope_word.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/scope_word.png" width="34" height="34" alt="Word"></picture> | Word / LibreOffice only | Never uses the built-in converter |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/dark/converter_builtin.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/converter_builtin.png" width="34" height="34" alt="Built-in"></picture> | Built-in (full quality) | Built-in converter only; higher resolution, larger cache files |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/dark/converter_fast.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/converter_fast.png" width="34" height="34" alt="Fast"></picture> | Built-in (fast) | Built-in converter only; lower resolution, smaller cache files, faster |
+
+- The button appears only when the built-in converter is available. Install the optional component with `uv tool install "rgpdf[builtin-word]"` (`uv sync --extra builtin-word` in a development checkout). The standalone download and the macOS app do not include it yet.
+- On Windows it uses the system WebView2 (built into Windows 11), so no browser is downloaded; other platforms have not been verified.
+- While converting, the preview pane and status bar show page progress ("page x/y"). Documents in one search share a single converter process, which exits after about 90 seconds of inactivity.
+- Caches are kept separately per converter and quality, so switching modes never mixes results. See the [technical documentation](https://github.com/codemee/rgpdf/blob/main/docs/TECHNICAL.md) for details.
 ## Explorer and Finder context menus
 
 Open … at the right of the toolbar and use the Settings panel’s **File manager integration** toggle to install or remove the integration. Its checked background reflects actual registration and stays synchronized across folder tabs; the tooltip describes the available action. Windows and macOS share this control; it is disabled on other platforms.

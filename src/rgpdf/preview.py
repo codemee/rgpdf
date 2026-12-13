@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import sys
 
 import pymupdf as fitz
 from PySide6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QMimeData, QObject, QRunnable, QThreadPool, QTimer, Qt, Signal, Slot
-from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -162,7 +163,10 @@ class PreviewRenderWorker(QRunnable):
                 painter.save()
                 painter.translate(round(x * zoom), round(y * zoom))
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(color)
+                # One path per page: touching character boxes that overlap by a rounded pixel must
+                # not blend twice and leave darker seams inside a highlighted word.
+                shape = QPainterPath()
+                shape.setFillRule(Qt.FillRule.WindingFill)
                 for highlight in self.match.highlights:
                     if highlight.page_index != index:
                         continue
@@ -170,12 +174,11 @@ class PreviewRenderWorker(QRunnable):
                         rectangle = fitz.Rect(x0, y0, x1, y1)
                         rectangle += (offset.x, offset.y, offset.x, offset.y)
                         x0, y0, x1, y1 = rectangle * rotation
-                        painter.drawRect(
-                            int(x0 * zoom),
-                            int(y0 * zoom),
-                            max(1, int((x1 - x0) * zoom)),
-                            max(1, int((y1 - y0) * zoom)),
-                        )
+                        # Round the edges outwards (not the width down) so neighbouring characters meet.
+                        left, top = math.floor(x0 * zoom), math.floor(y0 * zoom)
+                        right, bottom = math.ceil(x1 * zoom), math.ceil(y1 * zoom)
+                        shape.addRect(left, top, max(1, right - left), max(1, bottom - top))
+                painter.fillPath(shape, color)
                 painter.restore()
             painter.end()
             page_text = merge_page_texts(texts) if paired else texts[0][0]

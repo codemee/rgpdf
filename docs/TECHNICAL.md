@@ -43,6 +43,29 @@ The export icon reuses the combined search icon's 14×14 px marks and 24×24 px 
 
 Each tab excludes its own concurrent search/export, while different tabs run concurrently and share conversion through the service. Cache clearing remains application-wide and disabled during work. It checks `cached_word_pdf` first, so cached PDFs from either renderer work even without an installed converter. Missing entries use the shared fingerprint-keyed conversion API and the shared conversion service; export does not perform content screening. A complete PDF is staged in the output folder before exclusive target creation, or replacement when overwrite is selected. Exclusive creation protects against targets appearing after the initial check and does not require hard links. Failed incomplete copies are removed. Per-file errors are collected while other files continue. Status-bar progress and cancellation retain completed exports and caches; closing cancels remaining work. The last output folder is saved as `export/folder`.
 
+## Built-in Word renderer
+
+An optional converter (`pip install "rgpdf[builtin-word]"`) turns `.docx` into a searchable PDF without Microsoft Word or LibreOffice, so search, preview, and highlights reuse the normal PDF pipeline unchanged. It is a third entry in `word_conversion.available_converters()`, next to `microsoft-word` and `libreoffice`.
+
+| Piece | Role |
+| --- | --- |
+| `word_conversion.py` | Converter modes (`auto`, `office`, `builtin`, `builtin-fast`; `set_converter_mode`), `_OoxmlConverter` (parent side), cache names `ooxml-r2` / `ooxml-fast-r2` (bump the suffix whenever the output changes) |
+| `ooxml_worker.py` | Child process: hidden pywebview window, local HTTP server, PDF assembly |
+| `assets/ooxml/` | Vendored `@silurus/ooxml` 0.91.2 `dist/` (DOCX only; MIT, with its own notices); `converter.html` drives it |
+| `conversion_service.py` | Records `(pages done, pages total)` per running entry; `progress()` / `running()` feed the preview pane and status bar |
+
+**Process model.** The worker runs as `python -m rgpdf.ooxml_worker` (frozen builds: `rgpdf.exe --ooxml-worker`, dispatched in `bootstrap.main` before argument parsing). It serves the assets and the input file from an ephemeral `127.0.0.1` port and loads them in a hidden system web view (WebView2 on Windows). JSON lines travel over the raw stdin/stdout file descriptors (`sys.stdout` is `None` under `pythonw`): `ready`, `begin`, `progress`, `done`, `error`. `word_conversion_session()` shares one `_OoxmlConverter` per renderer thread, so the web view starts once per search; it exits after 90 idle seconds, and is killed on cancel, timeout, or any error and never reused in an unknown state.
+
+**PDF layout.** Each page is a bitmap (`high`: 2× of 96 dpi PNG; `fast`: 1.25× JPEG 0.82) plus an invisible text layer (render mode 3), one glyph per character from PyMuPDF's bundled `cjk` font. Each character's box is what search results highlight: height 1.1× font size, centred on the viewer's highlight bounds and nudged up 0.07 em; width set by a horizontal text-matrix scale so the glyph advance equals the character cell; no gap between neighbours. The text layer is written as a raw content stream: `page.insert_text` and per-character `TextWriter` cost about 3 ms per character, grouped `TextWriter`s reorder the stream and fragment extracted lines, while the raw stream costs microseconds and extracts identically.
+
+**Performance findings** (Windows, 73-page, 23.8 MB document; 191 s → 41 s full quality, 18 s fast):
+- Hidden windows are throttled by Chromium (document parsing 17 s instead of 7 s). The worker sets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` to disable timer throttling, renderer backgrounding, and occlusion tracking.
+- `canvas.toBlob` is also throttled (~1 s/page); the page uses the synchronous `toDataURL`.
+- Transfer between the web view and Python is about 25 ms per page; it is not a bottleneck.
+
+**Preview drawing.** `PreviewRenderWorker` fills all highlight rectangles of a page as one path and rounds their edges outwards, so neighbouring character boxes meet without 1 px seams and without double-blended overlaps.
+
+**Limits.** `.docx` only; superscripts are flattened into the line in the text layer (`2⁹` is extracted as `29`); pagination may differ from Word; macOS (WKWebView) is unverified; the PyInstaller specs do not bundle `assets/ooxml` or pywebview yet. Research notes, prototypes, and profiling scripts: `docs/rgpdf-word-preview-research.md` and `prototypes/word-preview/`.
 ## Search pipeline
 
 1. `discover_documents` enumerates the file types selected by `SearchOptions.search_scope` in stable relative-path order. Recursion is controlled by `SearchOptions.recursive`. `SearchOptions.stem_glob` optionally filters the complete `Path.stem` (only the final extension is removed) with case-folded `fnmatchcase` glob matching. Empty means no filter. This filter also applies to explicitly supplied `paths` before reading or conversion, so progress and scanned counts include only eligible files. It is independent of content regex/case settings and never matches parent directories.

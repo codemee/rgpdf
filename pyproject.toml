@@ -21,6 +21,12 @@ Issues = "https://github.com/codemee/rgpdf/issues"
 [project.scripts]
 rgpdf = "rgpdf.bootstrap:main"
 
+[project.optional-dependencies]
+# Built-in Word renderer: lets rgPDF search .docx without Word or LibreOffice (uses the system web view).
+builtin-word = [
+    "pywebview>=6.2.1",
+]
+
 [dependency-groups]
 dev = [
     "pyinstaller>=6.22.1",

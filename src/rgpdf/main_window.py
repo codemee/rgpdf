@@ -46,6 +46,14 @@ class MainWindow(QMainWindow):
         if self.theme_preference not in self.THEME_CYCLE:
             self.theme_preference = 'system'
         self.highlight_color = QColor(self.settings.value('appearance/highlight_color', '#ffe128', type=str))
+        from rgpdf import word_conversion
+        self.builtin_converter_available = word_conversion.builtin_converter_available()
+        self.converter_mode = self.settings.value('word/converter_mode', 'auto', type=str)
+        if self.converter_mode not in word_conversion.CONVERTER_MODES or (
+            self.converter_mode.startswith('builtin') and not self.builtin_converter_available
+        ):
+            self.converter_mode = 'auto'
+        word_conversion.set_converter_mode(self.converter_mode)
         if sys.platform != 'darwin':  # macOS keeps the application (Dock) icon
             self.setWindowIcon(application_icon())
         self.setAcceptDrops(True)
@@ -473,6 +481,15 @@ class MainWindow(QMainWindow):
         self.apply_theme_callback(self.theme_preference)
         for tab in self._pages:
             tab.theme_preference = self.theme_preference
+            tab._refresh_settings_buttons()
+
+    def _cycle_converter_mode(self):
+        from rgpdf import word_conversion
+        modes = word_conversion.CONVERTER_MODES
+        self.converter_mode = modes[(modes.index(self.converter_mode) + 1) % len(modes)]
+        word_conversion.set_converter_mode(self.converter_mode)
+        self.settings.setValue('word/converter_mode', self.converter_mode)
+        for tab in self._pages:
             tab._refresh_settings_buttons()
 
     def _set_highlight_color(self, value):

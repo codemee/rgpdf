@@ -3,3 +3,5 @@ samples/
 
 build-out/
 *.log
+profile_assets/
+__pycache__/

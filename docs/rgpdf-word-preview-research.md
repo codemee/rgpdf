@@ -131,3 +131,14 @@ PDF 預覽維持現有 PyMuPDF 管線不動，僅 Word 走新路徑。
 - PyInstaller 打包後可正常執行（`QtWebEngineProcess` 自動啟動）。原型總大小約 572 MB，移除 devtools `.pak` 後約 489 MB；`Qt6WebEngineCore.dll` 單檔 195 MB，ooxml dist 約 21.5 MB。可再瘦身：`translations/` 約 53 MB、`qml/` 約 24 MB、`opengl32sw.dll` 19.7 MB（尚未驗證移除後是否仍可執行）。
 - 對照 tubetran：該專案用 pywebview（系統 WebView2/WKWebView）加本機 uvicorn，體積小，但視窗無法嵌入 PySide6 主視窗。
 - 未驗證：macOS 打包與 CI、瘦身後可執行性、表格/註腳/頁首渲染。
+
+## 8. 實作結果與取捨（2026-12-13）
+
+最終採用「轉檔器」路線，而不是嵌入預覽：以 `@silurus/ooxml` 在隱藏的系統 Web 視圖中渲染每頁，輸出「頁面圖片＋不可見文字層」的 PDF，作為第三個轉檔器（與 Word、LibreOffice 並列），搜尋、預覽與螢光沿用既有 PDF 管線。
+
+- 使用 pywebview（系統 WebView2）而非 QtWebEngine：不增加約 375 MB 的 Chromium，視窗不需嵌入主視窗，以子行程執行。
+- 使用者可在設定面板選擇轉換方式（自動／僅 Word／內建／內建快速），預覽結果不佳時可切回 Word。
+- 實測（73 頁、23.8 MB）：191 秒 → 41 秒（完整品質）／18 秒（快速）。瓶頸依序為逐字 `insert_text`（改為原始內容串流）、隱藏視窗節流（關閉節流參數）、`toBlob` 節流（改 `toDataURL`）；Web 視圖到 Python 的傳輸僅約 25 毫秒／頁。
+- 仍未處理：PyInstaller 封裝、macOS（WKWebView）、註腳與頁首的渲染驗證、分頁與 Word 是否一致、`.doc` 支援。
+
+技術細節見 [docs/TECHNICAL.zh-TW.md](TECHNICAL.zh-TW.md)；原型與剖析腳本在 `prototypes/word-preview/`。
