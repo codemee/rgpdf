@@ -6,6 +6,7 @@
 __pycache__/
 *.py[cod]
 dist/
+!src/rgpdf/assets/ooxml/dist/
 build/
 build-assets/
 *.egg-info/
