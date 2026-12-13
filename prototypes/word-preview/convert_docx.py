@@ -7,6 +7,7 @@ import webview, pymupdf as fitz
 
 mimetypes.add_type("application/wasm", ".wasm"); mimetypes.add_type("text/javascript", ".mjs")
 ROOT = Path(__file__).parent
+HEIGHT_EM, SHIFT_EM, INSET = 1.1, 0.07, 0.03   # highlight block: height/font size, upward nudge, per-side gap
 src, dst = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 
 class H(http.server.SimpleHTTPRequestHandler):
@@ -26,16 +27,28 @@ class Api:
         page = self._pdf.new_page(width=wpt, height=hpt)
         page.insert_image(page.rect, stream=png)
         k = wpt / css_w                       # css px -> pt
-        tw = fitz.TextWriter(page.rect)
+        page.insert_font(fontname="inv", fontbuffer=self._font.buffer)
+        asc, desc = self._font.ascender, self._font.descender     # em units, desc < 0
         for r in runs:
             fs = r["fs"] * k
+            hb = r["hb"] or {"y": r["y"], "height": r["h"]}
+            # Target highlight block (rgPDF draws each character's bbox): height ~ HEIGHT_EM x font size,
+            # centred in Word's own highlight bounds, nudged up so it sits on the glyphs.
+            centre = (hb["y"] + hb["height"] / 2 - SHIFT_EM * r["fs"]) * k
+            top = centre - HEIGHT_EM * fs / 2
+            fs_eff = HEIGHT_EM * fs / (asc - desc)           # bbox height = (asc - desc) * fs_eff
+            origin_y = top + asc * fs_eff
             for s, e, cx, cwid in r["c"]:
                 ch_ = r["t"][s:e]
                 if not ch_.strip(): continue
-                x = (r["x"] + cx) * k
-                base = (r["y"] + r["fs"]) * k    # GUESS: y is top of line box; refined after visual check
-                tw.append((x, base), ch_, font=self._font, fontsize=fs)
-        tw.write_text(page, render_mode=3)
+                w = cwid * k * (1 - 2 * INSET)
+                x = (r["x"] + cx) * k + cwid * k * INSET
+                adv = self._font.text_length(ch_, fontsize=fs_eff)
+                if adv <= 0: continue
+                sx = w / adv                                  # horizontal squeeze so bbox width = w
+                p = fitz.Point(x, origin_y)
+                page.insert_text(p, ch_, fontname="inv", fontsize=fs_eff, render_mode=3,
+                                 morph=(p, fitz.Matrix(sx, 1)))
         print(f"page {i} ok runs={len(runs)} t={time.perf_counter()-self._t0:.1f}s", flush=True)
     def done(self, err):
         self._err = err or None
