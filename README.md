@@ -131,7 +131,7 @@ F3／Alt+F3 切換目前標籤的下一個／上一個命中，並可跨文件�
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/dark/converter_builtin.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/converter_builtin.png" width="34" height="34" alt="內建"></picture> | 內建（完整品質） | 只用內建轉換；解析度較高，快取檔較大 |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/dark/converter_fast.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/converter_fast.png" width="34" height="34" alt="快速"></picture> | 內建（快速） | 只用內建轉換；解析度較低、快取檔較小、轉換更快 |
 
-- 按鈕只在內建轉換可用時才會出現。需另外安裝選用元件：`uv tool install "rgpdf[builtin-word]"`（開發環境用 `uv sync --extra builtin-word`）。目前免安裝版與 macOS App 尚未內含。
+- 按鈕只在內建轉換可用時才會出現。需另外安裝選用元件：`uv tool install "rgpdf[builtin-word]"`（開發環境用 `uv sync --extra builtin-word`）。Windows 免安裝版與 macOS App 已內含，不必另外安裝（macOS 尚未驗證）。
 - Windows 上使用系統內建的 WebView2（Windows 11 已內建），不需下載瀏覽器；其他平台尚未驗證。
 - 轉換時，預覽區與狀態列會依序顯示「啟動轉換器」（僅第一份）、「載入文件」（每份都需要，大型文件較久）與「第 x/y 頁」進度。同一次搜尋的多份文件共用同一個轉換程序，閒置約 90 秒後自動結束。
 - 各轉換方式與品質的快取分開保存，切換模式不會混用結果；技術細節見[技術文件](https://github.com/codemee/rgpdf/blob/main/docs/TECHNICAL.zh-TW.md)。
@@ -159,7 +159,7 @@ rgpdf "資料夾路徑" "另一個資料夾路徑"
 
 從 [最新 GitHub Release](https://github.com/codemee/rgpdf/releases/latest)下載有版本編號的 `rgpdf-*-windows-x86_64.zip` 與對應 `.sha256` 檔。核對 ZIP 的 SHA-256 後，完整解壓縮並執行 `rgPDF/rgpdf.exe`；請保留相鄰的 `_internal` 資料夾，搬移時一併搬移整個 `rgPDF` 資料夾。程式直接使用這些檔案，啟動時不再解壓縮，也不另建執行環境快取；既有設定與 Word 轉換快取的儲存方式不變。執行檔目前未簽章，因此 Windows SmartScreen 可能顯示未知發布者警告。
 
-免安裝版不需要 Python 或 uv。搜尋 PDF 不需其他軟體；搜尋 Word 則需要 Windows 上既有的 Microsoft Word，或已安裝 LibreOffice。
+免安裝版不需要 Python 或 uv。搜尋 PDF 不需其他軟體；搜尋 Word 則需要 Windows 上既有的 Microsoft Word 或 LibreOffice；兩者都沒有時，會改用內建轉換（需要系統的 WebView2 Runtime，Windows 11 已內建，多數 Windows 10 隨 Edge 安裝）。
 
 ### macOS App（Apple Silicon）
 

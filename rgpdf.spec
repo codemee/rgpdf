@@ -1,6 +1,7 @@
 # Copyright (C) 2026 meebox
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.win32.versioninfo import (
@@ -15,6 +16,10 @@ from PyInstaller.utils.win32.versioninfo import (
 
 
 project_root = Path(SPEC).resolve().parent
+sys.path.insert(0, str(project_root / "scripts"))
+from pyi_builtin_word import builtin_word_bundle  # noqa: E402
+
+word_datas, word_imports, word_excludes = builtin_word_bundle(project_root)
 version_namespace = {}
 exec(
     (project_root / "src" / "rgpdf" / "__init__.py").read_text(encoding="utf-8"),
@@ -66,12 +71,13 @@ a = Analysis(
         (str(project_root / "src" / "rgpdf" / "assets" / "acrobat.svg"), "rgpdf/assets"),
         (str(project_root / "LICENSE"), "licenses"),
         (str(project_root / "THIRD-PARTY-NOTICES.md"), "licenses"),
+        *word_datas,
     ],
-    hiddenimports=[],
+    hiddenimports=[*word_imports],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[str(project_root / "scripts" / "pyi_rth_defer_qt.py")],
-    excludes=[],
+    excludes=[*word_excludes],
     noarchive=False,
     optimize=1,
 )

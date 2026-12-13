@@ -136,7 +136,7 @@ The **Word converter** button in the Settings panel (the "…" menu) cycles thro
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/dark/converter_builtin.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/converter_builtin.png" width="34" height="34" alt="Built-in"></picture> | Built-in (full quality) | Built-in converter only; higher resolution, larger cache files |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/dark/converter_fast.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.18/docs/toolbar/converter_fast.png" width="34" height="34" alt="Fast"></picture> | Built-in (fast) | Built-in converter only; lower resolution, smaller cache files, faster |
 
-- The button appears only when the built-in converter is available. Install the optional component with `uv tool install "rgpdf[builtin-word]"` (`uv sync --extra builtin-word` in a development checkout). The standalone download and the macOS app do not include it yet.
+- The button appears only when the built-in converter is available. Install the optional component with `uv tool install "rgpdf[builtin-word]"` (`uv sync --extra builtin-word` in a development checkout). The Windows standalone download and the macOS app already include it, so nothing extra is needed (macOS is unverified).
 - On Windows it uses the system WebView2 (built into Windows 11), so no browser is downloaded; other platforms have not been verified.
 - While converting, the preview pane and status bar show "starting the converter" (first document only), "loading the document" (every document; slower for large ones), and then page progress ("page x/y"). Documents in one search share a single converter process, which exits after about 90 seconds of inactivity.
 - Caches are kept separately per converter and quality, so switching modes never mixes results. See the [technical documentation](https://github.com/codemee/rgpdf/blob/main/docs/TECHNICAL.md) for details.
@@ -166,7 +166,7 @@ Download the versioned `rgpdf-*-windows-x86_64.zip` and its `.sha256` file
 from the [latest GitHub Release](https://github.com/codemee/rgpdf/releases/latest).
 Verify the ZIP's SHA-256, extract it completely, and run `rgPDF/rgpdf.exe`. Keep the adjacent `_internal` folder and move the entire `rgPDF` directory together. The app uses these files directly, without startup extraction or a separate runtime cache; existing settings and Word conversion cache locations are unchanged. The executable is currently unsigned, so Windows SmartScreen may show an unknown-publisher warning.
 
-No Python or uv installation is required for the standalone executable. PDF search has no additional requirement. Word search requires an existing Microsoft Word installation on Windows or an existing LibreOffice installation.
+No Python or uv installation is required for the standalone executable. PDF search has no additional requirement. Word search uses an existing Microsoft Word or LibreOffice installation on Windows; if neither is present, the built-in converter is used instead (it needs the system WebView2 Runtime, which Windows 11 includes and most Windows 10 systems get with Edge).
 
 ### macOS App (Apple Silicon)
 

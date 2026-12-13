@@ -78,7 +78,7 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 剩下約 3.8 秒是「隱藏」而非消除：搜尋範圍包含 Word 時，開始搜尋就呼叫 `WordConversionService.warm_up()`，若內建轉換是首選，`word_conversion_session(warm_up=True)` 會立即啟動 worker（`_OoxmlConverter.prestart()`）。第一份文件的等待時間：未預啟動 6.1 秒，掃描 3 秒後 2.3 秒，掃描 6 秒後 1.3 秒。沒用到的 worker 仍會在閒置 90 秒後結束。`prototypes/word-preview/startup_probe.py` 可重現量測。
 **預覽繪製。** `PreviewRenderWorker` 把同一頁的所有螢光矩形當成一個路徑填色，並將邊界向外取整，相鄰字元框因此不會出現 1 像素白縫，也不會重疊混色。
 
-**限制。** 僅支援 `.docx`；文字層中上標會併入同一行（`2⁹` 抽出為 `29`）；分頁可能與 Word 不同；macOS（WKWebView）未驗證；PyInstaller spec 尚未包含 `assets/ooxml` 與 pywebview。研究紀錄、原型與剖析腳本見 `docs/rgpdf-word-preview-research.md` 與 `prototypes/word-preview/`。
+**限制。** 僅支援 `.docx`；文字層中上標會併入同一行（`2⁹` 抽出為 `29`）；分頁可能與 Word 不同；macOS（WKWebView）未驗證。研究紀錄、原型與剖析腳本見 `docs/rgpdf-word-preview-research.md` 與 `prototypes/word-preview/`。
 ## 搜尋管線
 
 1. `discover_documents` 依 `SearchOptions.search_scope` 選定的檔案類型，以穩定的相對路徑順序列舉；是否遞迴由 `SearchOptions.recursive` 控制。`SearchOptions.stem_glob` 可使用大小寫折疊後的 `fnmatchcase` glob 語法比對完整 `Path.stem`（只移除最後一個副檔名），留空不篩選。明確傳入 `paths` 時同樣會在讀取或轉換前篩選，因此進度與已搜尋檔案數只包含符合的檔案；此功能不受內文 Regex／大小寫設定影響，也不比對父資料夾名稱。
@@ -184,6 +184,8 @@ README 圖示由 `uv run python scripts/generate_toolbar_icons.py` 匯出：淺�
 ## 測試與封裝
 
 Windows spec 使用 PyInstaller `COLLECT`（onedir），有版本編號的 ZIP 以 `rgPDF` 為最外層資料夾，內含 `rgpdf.exe` 與相鄰的 `_internal` 相依檔案；壓縮步驟與解壓縮後的啟動檢查均使用這個大小寫一致的資料夾名稱。啟動時不解壓縮內嵌執行環境，也不另建持久的執行環境快取。macOS 保留資料夾形式的 App bundle。自訂 runtime hook 將 PyInstaller 的 QtCore 資源註冊延後至確定需要 GUI 時，原有 plugin 環境設定照常執行。
+
+**封裝版中的內建 Word 轉換。** 兩個 spec 都呼叫 `scripts/pyi_builtin_word.py` 的 `builtin_word_bundle()`：加入 `assets/ooxml`、以隱藏匯入指定該平台的 pywebview 後端（`winforms`／`edgechromium` 或 `cocoa`）、排除用不到的後端（GTK、Qt、Android、CEF），並把 pywebview 與其相依套件的授權檔複製到 `licenses/`。建置前需 `uv sync --extra builtin-word`；沒有安裝時 spec 會直接報錯，而不是默默產出缺少此功能的封裝（CI 在 `uv sync` 與 `uv run` 都帶上該 extra）。封裝版以 `--ooxml-worker` 重新執行自己來啟動 worker（在 `bootstrap.main` 最先處理）。Windows 冒煙測試會用 `rgpdf.exe --ooxml-worker 來源 目的` 轉換內附的 `warm.docx` 並檢查產出為 PDF；macOS 冒煙測試做同樣的事，但因 WKWebView 未驗證，失敗時只發出警告。Windows 封裝為 168 MB，其中算圖資源約 10 MB。
 
 `bootstrap.py` 最先呼叫 `freeze_support`，讓封裝版 PDF 子程序略過 GUI IPC，再由 `cli.py` 解析參數。`instance.py` 在匯入 `app.py`、讀取設定及清理 Word 快取前，啟動有容量上限的 JSON 佇列。Windows 使用具名管線；POSIX 使用目前使用者擁有、權限為 0600 的 Unix socket，以及暫存目錄中的鎖定檔，避免同時啟動並回收過時 socket。不接受 pickle。並行首次啟動只選出一個主要執行個體；後續程序以有時限的連線／重試交付路徑，在佇列接受後離開，此時 GUI 可能尚未實際處理。關閉時停止接受。Qt timer 在 GUI 執行緒取出要求，重用資料夾標籤、還原並喚回視窗；Windows 傳送端同時授予前景權限。路徑解析及檔案系統檢查在轉交後執行，不在輕量傳送端進行。`--new-window` 建立不占用主要 IPC 端點的獨立視窗。
 

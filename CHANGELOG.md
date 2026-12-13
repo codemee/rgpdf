@@ -7,6 +7,7 @@ All notable changes are documented here. Immutable releases use `vX.Y.Z`; the mo
 ## Unreleased
 
 - Optional built-in Word converter: `.docx` can be searched and previewed without Microsoft Word or LibreOffice (install the `builtin-word` extra). A new Word converter button in the Settings panel cycles Auto, Word/LibreOffice only, Built-in, and Built-in (fast); each keeps its own cache.
+- The Windows standalone download and the macOS App now include the built-in Word converter (macOS unverified); builds fail if pywebview is missing, and the Windows smoke test converts a sample document with the packaged executable.
 - Faster first built-in conversion: the converter starts when a search with Word files begins, and renderer modules load in parallel (first file waited about 6 s, now 1–2 s on a typical scan).
 - Removed the ~9 s pause after the last page in full-quality conversion (page bitmaps are no longer decompressed and recompressed at save time); memory use drops accordingly.
 - Conversion progress in the preview pane and status bar while a built-in conversion runs: starting the converter, loading the document, then "page x/y".

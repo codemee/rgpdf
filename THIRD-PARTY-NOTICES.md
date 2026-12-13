@@ -62,13 +62,16 @@ notices are kept next to it, in `LICENSE` and `THIRD_PARTY_NOTICES.md`).
 
 ## pywebview (optional `builtin-word` extra)
 
-Copyright (c) 2014-2017, Roman Sirokov. BSD 3-Clause License. Installed on request
-with its own dependencies (for example pythonnet on Windows); it is not part of the
-default installation.
+Copyright (c) 2014-2017, Roman Sirokov. BSD 3-Clause License. It is an optional
+dependency for Python installs, and it is bundled in the Windows and macOS binaries
+together with its dependencies (pythonnet, clr_loader, cffi, pycparser, bottle,
+proxy_tools, typing_extensions on Windows; the pyobjc packages on macOS). The licence
+files of these packages are in the `licenses/` folder of the bundle.
 
 - Project: <https://pywebview.flowrl.com/>
 - Source: <https://github.com/r0x0r/pywebview>
 - License: <https://opensource.org/license/bsd-3-clause>
+
 ## Release source availability
 
 Binary distributors must provide the complete corresponding source for the

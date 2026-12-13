@@ -37,7 +37,15 @@ try {
   Get-Content -LiteralPath $trace
   $null = $primary.CloseMainWindow()
   if (-not $primary.WaitForExit(20000)) { throw 'Primary did not shut down cleanly' }
-} finally {
+  # Built-in Word converter: the bundle re-runs itself as the worker; convert the bundled sample document.
+  $sample = Join-Path (Split-Path $binaryPath) '_internal\rgpdf\assets\ooxml\warm.docx'
+  $converted = Join-Path $folder 'converted.pdf'
+  if (-not (Test-Path -LiteralPath $sample)) { throw 'Built-in converter assets are missing from the bundle' }
+  $worker = Start-Process -FilePath $binaryPath -ArgumentList ('--ooxml-worker "' + $sample + '" "' + $converted + '"') -PassThru -WindowStyle Hidden
+  if (-not $worker.WaitForExit(180000) -or $worker.ExitCode -ne 0) { throw 'Built-in converter did not finish successfully' }
+  $header = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($converted), 0, 5)
+  if ($header -ne '%PDF-' -or (Get-Item -LiteralPath $converted).Length -lt 1000) { throw 'Built-in converter produced no PDF' }
+  Write-Host "Built-in converter produced $((Get-Item -LiteralPath $converted).Length) bytes"} finally {
   Remove-Item Env:RGPDF_STARTUP_TRACE -ErrorAction SilentlyContinue
   Get-Process -Name rgpdf -ErrorAction SilentlyContinue |
     Where-Object Path -eq $binaryPath | Stop-Process -Force -ErrorAction SilentlyContinue

@@ -69,9 +69,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --extra builtin-word
       - name: Run tests
-        run: uv run --frozen pytest
+        run: uv run --frozen --extra builtin-word pytest
       - name: Build executable
         shell: pwsh
         run: ./scripts/build-windows.ps1 -Python .venv/Scripts/python.exe
@@ -103,15 +103,15 @@ jobs:
       - name: Require Apple Silicon runner
         run: test "$(uname -m)" = arm64
       - name: Install locked dependencies
-        run: uv sync --frozen
+        run: uv sync --frozen --extra builtin-word
       - name: Run tests
-        run: uv run --frozen pytest
+        run: uv run --frozen --extra builtin-word pytest
       - name: Build App
         run: ./scripts/build-macos.sh
       - name: Show App SDK version
         run: xcrun vtool -show-build dist/rgpdf.app/Contents/MacOS/rgpdf
       - name: Smoke test App
-        run: uv run --frozen python scripts/test_macos_startup.py dist/rgpdf.app/Contents/MacOS/rgpdf
+        run: uv run --frozen --extra builtin-word python scripts/test_macos_startup.py dist/rgpdf.app/Contents/MacOS/rgpdf
       - name: Verify and package App as DMG
         shell: bash
         run: |
