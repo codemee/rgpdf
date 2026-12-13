@@ -50,8 +50,12 @@ def builtin_word_bundle(project_root: Path):
             "uv sync --extra builtin-word"
         )
     assets = project_root / "src" / "rgpdf" / "assets" / "ooxml"
-    if not (assets / "converter.html").is_file():
-        raise SystemExit(f"Missing renderer assets: {assets}")
+    for required in ("converter.html", "dist/docx.mjs", "dist/docx_parser_bg.wasm"):
+        if not (assets / required).is_file():
+            raise SystemExit(
+                f"Missing renderer asset: {assets / required} "
+                "(is src/rgpdf/assets/ooxml/dist/ committed? .gitignore must not exclude it)"
+            )
     datas = [(str(assets), "rgpdf/assets/ooxml")]
     pyobjc = [d.metadata["Name"] for d in importlib.metadata.distributions()
               if (d.metadata["Name"] or "").lower().startswith("pyobjc")] if sys.platform == "darwin" else []
