@@ -52,17 +52,30 @@ An optional converter (`pip install "rgpdf[builtin-word]"`) turns `.docx` into a
 | `word_conversion.py` | Converter modes (`auto`, `office`, `builtin`, `builtin-fast`; `set_converter_mode`), `_OoxmlConverter` (parent side), cache names `ooxml-r2` / `ooxml-fast-r2` (bump the suffix whenever the output changes) |
 | `ooxml_worker.py` | Child process: hidden pywebview window, local HTTP server, PDF assembly |
 | `assets/ooxml/` | Vendored `@silurus/ooxml` 0.91.2 `dist/` (DOCX only; MIT, with its own notices); `converter.html` drives it |
-| `conversion_service.py` | Records `(pages done, pages total)` per running entry; `progress()` / `running()` feed the preview pane and status bar |
+| `conversion_service.py` | Records `(pages done, pages total)` per running entry (total `-1`: worker starting, `0`: loading the document, `n`: rendering pages); `progress()` / `running()` feed the preview pane and status bar |
 
 **Process model.** The worker runs as `python -m rgpdf.ooxml_worker` (frozen builds: `rgpdf.exe --ooxml-worker`, dispatched in `bootstrap.main` before argument parsing). It serves the assets and the input file from an ephemeral `127.0.0.1` port and loads them in a hidden system web view (WebView2 on Windows). JSON lines travel over the raw stdin/stdout file descriptors (`sys.stdout` is `None` under `pythonw`): `ready`, `begin`, `progress`, `done`, `error`. `word_conversion_session()` shares one `_OoxmlConverter` per renderer thread, so the web view starts once per search; it exits after 90 idle seconds, and is killed on cancel, timeout, or any error and never reused in an unknown state.
 
-**PDF layout.** Each page is a bitmap (`high`: 2× of 96 dpi PNG; `fast`: 1.25× JPEG 0.82) plus an invisible text layer (render mode 3), one glyph per character from PyMuPDF's bundled `cjk` font. Each character's box is what search results highlight: height 1.1× font size, centred on the viewer's highlight bounds and nudged up 0.07 em; width set by a horizontal text-matrix scale so the glyph advance equals the character cell; no gap between neighbours. The text layer is written as a raw content stream: `page.insert_text` and per-character `TextWriter` cost about 3 ms per character, grouped `TextWriter`s reorder the stream and fragment extracted lines, while the raw stream costs microseconds and extracts identically.
+**PDF layout.** Each page is a bitmap (`high`: 2× of 96 dpi, lossless; `fast`: 1.25× JPEG 0.82) plus an invisible text layer (render mode 3), one glyph per character from PyMuPDF's bundled `cjk` font. Each character's box is what search results highlight: height 1.1× font size, centred on the viewer's highlight bounds and nudged up 0.07 em; width set by a horizontal text-matrix scale so the glyph advance equals the character cell; no gap between neighbours. The text layer is written as a raw content stream: `page.insert_text` and per-character `TextWriter` cost about 3 ms per character, grouped `TextWriter`s reorder the stream and fragment extracted lines, while the raw stream costs microseconds and extracts identically.
 
 **Performance findings** (Windows, 73-page, 23.8 MB document; 191 s → 41 s full quality, 18 s fast):
 - Hidden windows are throttled by Chromium (document parsing 17 s instead of 7 s). The worker sets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` to disable timer throttling, renderer backgrounding, and occlusion tracking.
 - `canvas.toBlob` is also throttled (~1 s/page); the page uses the synchronous `toDataURL`.
 - Transfer between the web view and Python is about 25 ms per page; it is not a bottleneck.
 
+**Bitmap embedding.** For `high` the web view sends an RGB pixel stream already deflated by the browser (`CompressionStream`), and the worker stores it as a `/FlateDecode` image untouched. Going through `insert_image()` with a PNG decoded every page to raw pixels (~760 MB for 73 pages) and `save(deflate=True)` then compressed them all at once, a ~9 s stall after the last page. The worker saves with `deflate_fonts` only, because `deflate=True` also deflates streams that already have a filter, and sets `/Filter` itself because `update_stream()` drops it. Result: the stall is 0.1 s, the output is pixel-identical.
+
+**Start-up cost** (small document, Windows; the first file used to wait about 6 s):
+
+| Stage | Time | What was done |
+| --- | --- | --- |
+| Python + `pymupdf` + `webview` imports | 0.4 s | Not reducible |
+| pythonnet / WinForms + WebView2 until the page runs | ~2.8 s | Floor: GPU, `--disable-extensions` and similar flags, and a persistent profile changed nothing measurable |
+| Loading ~66 renderer modules | 1.7 s → 0.75 s | `converter.html` gets a `<link rel="modulepreload">` per module, generated from the static import graph of `docx.mjs` at start-up, so Chromium fetches them in parallel instead of one by one; the server also uses HTTP/1.1 keep-alive |
+| First `DocxDocument.load` (WASM compile, JIT) | ~1.1 s extra | The page converts the 1 KB `warm.docx` right after it is ready, while the worker is idle |
+| Later documents | ~0.7 s each | Parse and layout |
+
+The remaining ~3.8 s is hidden rather than removed: `WordConversionService.warm_up()` is called when a search with Word files in scope starts, and `word_conversion_session(warm_up=True)` then launches the worker at once (`_OoxmlConverter.prestart()`) if the built-in converter is the first choice. The first document waited 6.1 s without it, 2.3 s after a 3 s scan, and 1.3 s after a 6 s scan. An unused worker exits after the usual 90 idle seconds. `prototypes/word-preview/startup_probe.py` reproduces the measurements.
 **Preview drawing.** `PreviewRenderWorker` fills all highlight rectangles of a page as one path and rounds their edges outwards, so neighbouring character boxes meet without 1 px seams and without double-blended overlaps.
 
 **Limits.** `.docx` only; superscripts are flattened into the line in the text layer (`2⁹` is extracted as `29`); pagination may differ from Word; macOS (WKWebView) is unverified; the PyInstaller specs do not bundle `assets/ooxml` or pywebview yet. Research notes, prototypes, and profiling scripts: `docs/rgpdf-word-preview-research.md` and `prototypes/word-preview/`.

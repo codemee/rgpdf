@@ -26,6 +26,7 @@ import http.server
 import json
 import mimetypes
 import os
+import re
 import sys
 import threading
 from pathlib import Path
@@ -47,6 +48,35 @@ def webview_available() -> bool:
     import importlib.util
 
     return importlib.util.find_spec("webview") is not None and (ASSET_DIR / "converter.html").is_file()
+
+
+_IMPORT = re.compile(r"""(?:from|import)\s*["']\./([\w.\-]+\.m?js)["']""")
+
+
+def _module_graph(entry: str = "docx.mjs") -> list[str]:
+    """Files statically imported (transitively) by the renderer entry, in discovery order."""
+    dist = ASSET_DIR / "dist"
+    seen: list[str] = []
+    pending = [entry]
+    while pending:
+        name = pending.pop(0)
+        if name in seen or not (dist / name).is_file():
+            continue
+        seen.append(name)
+        pending.extend(_IMPORT.findall((dist / name).read_text("utf-8", "ignore")))
+    return seen
+
+
+@functools.lru_cache(maxsize=1)
+def _converter_page() -> str:
+    """converter.html with a modulepreload hint per module.
+
+    Without them Chromium discovers the ~70 modules level by level and fetches them one after
+    another (~25 ms each from a local server); the hints let it fetch the whole graph in parallel.
+    """
+    page = (ASSET_DIR / "converter.html").read_text("utf-8")
+    hints = "".join(f'<link rel="modulepreload" href="./dist/{name}">' for name in _module_graph())
+    return page.replace("<!--modulepreload-->", hints, 1)
 
 
 class _Channel:
@@ -71,9 +101,24 @@ class _Channel:
 
 class _Handler(http.server.SimpleHTTPRequestHandler):
     current_source: dict  # shared, set by the serving loop before each job
+    # Headers and body are written separately; with Nagle + delayed ACK each file cost ~25 ms on Windows.
+    disable_nagle_algorithm = True
+    wbufsize = 1 << 16
+    protocol_version = "HTTP/1.1"   # keep-alive: no new connection per module
 
     def log_message(self, *_args) -> None:  # keep the worker silent
         pass
+
+    def do_GET(self) -> None:
+        if self.path.split("?")[0] in ("/", "/converter.html"):
+            body = _converter_page().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        super().do_GET()
 
     def translate_path(self, path: str) -> str:
         if path.split("?")[0] == "/__input.docx":
@@ -113,15 +158,16 @@ class _Bridge:
     def ready(self) -> None:
         self.ready_event.set()
 
+
     def begin(self, page_count: int) -> None:
         self._total = int(page_count)
         if self._channel:
             self._channel.send(event="begin", total=self._total)
 
-    def page(self, index, width_pt, height_pt, css_width, png_base64, runs_json) -> None:
+    def page(self, index, width_pt, height_pt, css_width, image_base64, runs_json, encoding="image", pixel_width=0, pixel_height=0) -> None:
         runs = json.loads(runs_json)
         page = self._pdf.new_page(width=width_pt, height=height_pt)
-        page.insert_image(page.rect, stream=base64.b64decode(png_base64))
+        self._place_image(page, base64.b64decode(image_base64), encoding, pixel_width, pixel_height)
         stream = self._text_layer(runs, width_pt / css_width, height_pt)
         if stream:
             page.insert_font(fontname="inv", fontbuffer=self._font.buffer)   # PyMuPDF embeds it once per document
@@ -133,6 +179,26 @@ class _Bridge:
         if self._channel:
             self._channel.send(event="progress", page=int(index) + 1, total=self._total)
 
+    def _place_image(self, page, data: bytes, encoding: str, width: int, height: int) -> None:
+        """Put the page bitmap on the page.
+
+        ``rgb-deflate`` is an RGB pixel stream the web view already deflated; it is embedded untouched.
+        Going through insert_image() instead decodes a PNG to raw pixels (~10 MB a page, ~760 MB for 73
+        pages) and deflates them all at save time, which showed as a ~9 s stall after the last page.
+        JPEG data is passed through by insert_image() as it is.
+        """
+        if encoding != "rgb-deflate":
+            page.insert_image(page.rect, stream=data)
+            return
+        xref = self._pdf.get_new_xref()
+        self._pdf.update_object(
+            xref,
+            f"<</Type/XObject/Subtype/Image/Width {width}/Height {height}/ColorSpace/DeviceRGB"
+            f"/BitsPerComponent 8/Filter/FlateDecode>>",
+        )
+        self._pdf.update_stream(xref, data, new=True, compress=False)
+        self._pdf.xref_set_key(xref, "Filter", "/FlateDecode")   # update_stream() drops the key
+        page.insert_image(page.rect, xref=xref)
     def _text_layer(self, runs, scale: float, page_height: float) -> bytes:
         """Invisible text (render mode 3), one glyph per character, in reading order.
 
@@ -175,7 +241,8 @@ class _Bridge:
         else:
             try:
                 self._pdf.subset_fonts()
-                self._pdf.save(self._destination, garbage=3, deflate=True)
+                # Not deflate=True: it would deflate the already-deflated page bitmaps a second time.
+                self._pdf.save(self._destination, garbage=3, deflate_fonts=True)
             except Exception as exc:  # report through the job result
                 self.error = f"{type(exc).__name__}: {exc}"
         self._pdf = None

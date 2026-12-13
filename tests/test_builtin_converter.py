@@ -122,7 +122,7 @@ def test_one_worker_converts_several_documents(worker, tmp_path):
 def test_progress_is_reported_page_by_page(worker, tmp_path):
     seen = []
     run(worker, tmp_path, progress=lambda done, total: seen.append((done, total)))
-    assert seen == [(0, 3), (1, 3), (2, 3), (3, 3)]
+    assert seen == [(0, -1), (0, 0), (0, 3), (1, 3), (2, 3), (3, 3)]   # -1: starting, 0: loading
 
 
 def test_render_error_is_reported_and_the_worker_restarts(worker, tmp_path):
@@ -157,6 +157,64 @@ def test_idle_worker_is_shut_down(worker, tmp_path, monkeypatch):
         time.sleep(0.05)
     assert worker._process is None
 
+
+def test_prestart_overlaps_start_up_with_other_work(worker, tmp_path):
+    worker.prestart()
+    process = worker._process
+    assert process is not None and not worker._ready      # launched, but nobody waited for it
+    run(worker, tmp_path, "a.docx")
+    assert worker._process is process                      # convert() reused the prestarted process
+    assert worker._ready
+    worker.prestart()                                      # already running: a no-op
+    assert worker._process is process
+
+
+def test_prestarted_worker_that_crashes_is_reported_by_the_next_convert(worker, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_CRASH", "1")
+    worker.prestart()
+    with pytest.raises(WordConversionError, match="no web view"):
+        run(worker, tmp_path)
+
+
+def test_session_prestarts_only_when_the_built_in_converter_comes_first(monkeypatch):
+    started = []
+    monkeypatch.setattr(_OoxmlConverter, "prestart", lambda self: started.append(self))
+    monkeypatch.setattr(word_conversion, "_word_available", lambda: False, raising=False)
+    word_conversion.set_converter_mode("builtin")
+    with word_conversion.word_conversion_session(warm_up=True):
+        pass
+    assert len(started) == 1
+    started.clear()
+    word_conversion.set_converter_mode("office")
+    with word_conversion.word_conversion_session(warm_up=True):
+        pass
+    with word_conversion.word_conversion_session():
+        pass
+    assert started == []
+
+def test_worker_embeds_the_page_bitmap_without_recompressing_it(tmp_path):
+    import base64
+    import zlib
+
+    import pymupdf
+
+    from rgpdf.ooxml_worker import _Bridge
+
+    # 2 x 1 pixels: red, blue (RGB, 8 bit), deflated by the web view
+    pixels = bytes([255, 0, 0, 0, 0, 255])
+    bridge = _Bridge(None)
+    destination = tmp_path / "page.pdf"
+    bridge.start_job(destination)
+    bridge.page(0, 20, 10, 20, base64.b64encode(zlib.compress(pixels)).decode(), "[]", "rgb-deflate", 2, 1)
+    bridge.done("")
+    assert bridge.error is None
+    document = pymupdf.open(destination)
+    xref = document[0].get_images()[0][0]
+    assert "FlateDecode" in document.xref_object(xref)
+    assert zlib.decompress(document.xref_stream_raw(xref)) == pixels   # compressed exactly once
+    pixmap = document[0].get_pixmap(dpi=72)
+    assert pixmap.pixel(2, 5)[:3] == (255, 0, 0)
+    assert pixmap.pixel(17, 5)[:3] == (0, 0, 255)
 
 def test_worker_command_differs_for_frozen_builds(monkeypatch):
     assert _OoxmlConverter()._command()[1:] == ["-m", "rgpdf.ooxml_worker"]

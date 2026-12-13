@@ -236,7 +236,7 @@ class FolderTab(QWidget):
         self.settings_menu.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
         self.settings_panel = QWidget()
         self.settings_panel.setObjectName("settingsPanel")
-        self.settings_panel.setMinimumWidth(290)
+        self.settings_panel.setFixedWidth(330)   # long descriptions wrap instead of being cut off
         panel_layout = QVBoxLayout(self.settings_panel)
         panel_layout.setContentsMargins(12, 10, 12, 10)
         panel_layout.setSpacing(SettingsButton.SPACING)
@@ -252,6 +252,7 @@ class FolderTab(QWidget):
             row.setSpacing(8)
             row.addWidget(button)
             label = QLabel()
+            label.setWordWrap(True)
             self.settings_panel_labels[key] = label
             row.addWidget(label, 1)
             panel_layout.addLayout(row)
@@ -779,6 +780,8 @@ class FolderTab(QWidget):
         self._set_status(self.t("preparing_search"))
         self._set_searching(True)
 
+        if options.search_scope in ("word", "all"):
+            self.host.conversions.warm_up()  # the built-in converter takes seconds to start; overlap it with the scan
         worker = SearchWorker(options, passwords=self._pdf_passwords, conversion_service=self.host.conversions)
         worker.signals.password_required.connect(
             lambda request, owner=worker: self._request_pdf_password(owner, request)
@@ -895,14 +898,15 @@ class FolderTab(QWidget):
         if self._search_progress_state is not None:
             current, total, name = self._search_progress_state
             stages.append(self.t("searching", current=current, total=total, name=name))
-        if self._converting_word_name:
-            stages.append(self.t("converting_word", name=self._converting_word_name))
-        elif self._conversion_progress and any(
+        tracked = self._conversion_progress and any(
             Path(known).resolve() == self._conversion_progress[0] for known in self._document_indexes
-        ):
+        )
+        if tracked:
             path, done, total = self._conversion_progress
-            if total:
-                stages.append(self.t("converting_word_pages", name=path.name, done=done, total=total))
+            key = "converting_word_pages" if total > 0 else "converting_word_loading" if total == 0 else "converting_word_starting"
+            stages.append(self.t(key, name=path.name, done=done, total=total))
+        elif self._converting_word_name:
+            stages.append(self.t("converting_word", name=self._converting_word_name))
         pending = sum(isinstance(doc, PreliminaryDocument) and doc.path not in self._pending_errors
                       for doc in self.documents)
         if pending and self._screening_state is not None and self._screening_state[0] >= self._screening_state[1]:
@@ -1369,7 +1373,9 @@ class FolderTab(QWidget):
         state, ahead = self.host.conversions.state(document.path)
         key = {"queued": "preview_queued", "converting": "preview_converting"}.get(state, "preview_confirming")
         progress = self.host.conversions.progress(document.path) if state == "converting" else None
-        if progress and progress[1]:
-            self.preview.update_pending(self.t("preview_converting_pages", done=progress[0], total=progress[1]))
+        if progress:
+            key = ("preview_converting_pages" if progress[1] > 0 else "preview_loading_document"
+                   if progress[1] == 0 else "preview_starting_converter")
+            self.preview.update_pending(self.t(key, done=progress[0], total=progress[1]))
             return
         self.preview.update_pending(self.t(key, ahead=ahead))

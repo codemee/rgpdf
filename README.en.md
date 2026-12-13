@@ -138,7 +138,7 @@ The **Word converter** button in the Settings panel (the "…" menu) cycles thro
 
 - The button appears only when the built-in converter is available. Install the optional component with `uv tool install "rgpdf[builtin-word]"` (`uv sync --extra builtin-word` in a development checkout). The standalone download and the macOS app do not include it yet.
 - On Windows it uses the system WebView2 (built into Windows 11), so no browser is downloaded; other platforms have not been verified.
-- While converting, the preview pane and status bar show page progress ("page x/y"). Documents in one search share a single converter process, which exits after about 90 seconds of inactivity.
+- While converting, the preview pane and status bar show "starting the converter" (first document only), "loading the document" (every document; slower for large ones), and then page progress ("page x/y"). Documents in one search share a single converter process, which exits after about 90 seconds of inactivity.
 - Caches are kept separately per converter and quality, so switching modes never mixes results. See the [technical documentation](https://github.com/codemee/rgpdf/blob/main/docs/TECHNICAL.md) for details.
 ## Explorer and Finder context menus
 

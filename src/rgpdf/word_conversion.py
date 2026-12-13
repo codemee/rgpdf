@@ -133,8 +133,12 @@ def _word_to_pdf(source: Path, destination: Path, cancel_event: Event | None) ->
 
 
 @contextmanager
-def word_conversion_session() -> Iterator[list[Converter]]:
-    """Reuse one Word application per search, without starting it on cache hits."""
+def word_conversion_session(warm_up: bool = False) -> Iterator[list[Converter]]:
+    """Reuse one Word application per search, without starting it on cache hits.
+
+    With `warm_up` the built-in converter's process is started right away when it would be the
+    first choice, so its ~5 s start-up overlaps with the search instead of delaying the first file.
+    """
     word = _WordConverter()
     builtin = _OoxmlConverter()
     shared = {
@@ -143,7 +147,10 @@ def word_conversion_session() -> Iterator[list[Converter]]:
         _ooxml_fast_to_pdf: lambda source, destination, cancel: builtin.convert(source, destination, cancel, "fast"),
     }
     try:
-        yield [(name, shared.get(convert, convert)) for name, convert in available_converters()]
+        converters = [(name, shared.get(convert, convert)) for name, convert in available_converters()]
+        if warm_up and converters and converters[0][0] in (OOXML_NAME, OOXML_FAST_NAME):
+            builtin.prestart()
+        yield converters
     finally:
         word.close()
         builtin.close()
@@ -222,6 +229,7 @@ class _OoxmlConverter:
         self._lock = threading.RLock()
         self._busy = False
         self._idle_timer: threading.Timer | None = None
+        self._ready = False
 
     def convert(
         self, source: Path, destination: Path, cancel_event: Event | None, quality: str = "high"
@@ -231,7 +239,11 @@ class _OoxmlConverter:
             self._busy = True
             self._cancel_idle_timer()
             try:
+                if progress:  # total -1: starting the worker, 0: loading the document, then 1..n: pages
+                    progress(0, 0 if self._ready else -1)
                 self._ensure_started(cancel_event)
+                if progress and self._ready:
+                    progress(0, 0)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 self._send({"source": str(source.resolve()), "destination": str(destination.resolve()),
                             "quality": quality})
@@ -243,6 +255,17 @@ class _OoxmlConverter:
                 self._busy = False
                 if self._process is not None:
                     self._schedule_idle_close()
+
+    def prestart(self) -> None:
+        """Launch the worker without waiting for it; the first convert() then only waits for what is left."""
+        with self._lock:
+            if self._busy or (self._process is not None and self._process.poll() is None):
+                return
+            try:
+                self._spawn()
+            except OSError:
+                return  # convert() will report the failure
+            self._schedule_idle_close()
 
     def close(self) -> None:
         with self._lock:
@@ -256,9 +279,18 @@ class _OoxmlConverter:
         return [sys.executable, "-m", "rgpdf.ooxml_worker"]
 
     def _ensure_started(self, cancel_event: Event | None) -> None:
-        if self._process is not None and self._process.poll() is None:
+        if self._process is None or self._process.poll() is not None:
+            self._terminate()
+            self._spawn()
+        if self._ready:
             return
-        self._terminate()
+        event = self._next_event(cancel_event, self.START_TIMEOUT, "Built-in converter did not start in time.")
+        if event.get("event") != "ready":
+            raise WordConversionError(event.get("message") or "Built-in converter failed to start.")
+        self._ready = True
+
+    def _spawn(self) -> None:
+        self._ready = False
         self._events = Queue()
         self._stderr = tempfile.TemporaryFile()
         self._process = subprocess.Popen(
@@ -271,9 +303,6 @@ class _OoxmlConverter:
         threading.Thread(
             target=self._read_events, args=(self._process, self._events), name="rgpdf-ooxml-reader", daemon=True
         ).start()
-        event = self._next_event(cancel_event, self.START_TIMEOUT, "Built-in converter did not start in time.")
-        if event.get("event") != "ready":
-            raise WordConversionError(event.get("message") or "Built-in converter failed to start.")
 
     @staticmethod
     def _read_events(process: subprocess.Popen, events: Queue) -> None:
@@ -336,6 +365,7 @@ class _OoxmlConverter:
 
     def _terminate(self) -> None:
         process, self._process = self._process, None
+        self._ready = False
         if process is not None:
             try:
                 if process.stdin:

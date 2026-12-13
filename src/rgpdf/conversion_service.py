@@ -77,11 +77,20 @@ class WordConversionService(QObject):
                 else:
                     self._entries[key] = entry
                     self._queue.put(entry)
-                    if self._thread is None:
-                        self._thread = Thread(target=self._run, name="rgpdf-word-renderer")
-                        self._thread.start()
+                    self._ensure_thread()
             entry.users += 1
             return ConversionTicket(self, entry)
+
+    def _ensure_thread(self):
+        if self._thread is None:
+            self._thread = Thread(target=self._run, name="rgpdf-word-renderer")
+            self._thread.start()
+
+    def warm_up(self):
+        """Get the renderer thread (and, if it is the first choice, the built-in worker) ready ahead of the first file."""
+        with self._lock:
+            if not self._closed:
+                self._ensure_thread()
 
     def prepare(self, path, cancel_event=None):
         ticket = self.submit(path)
@@ -131,7 +140,7 @@ class WordConversionService(QObject):
     def _run(self):
         # COM and its lazy Word instance live exclusively on this thread.
         try:
-            with word_conversion_session() as converters:
+            with word_conversion_session(warm_up=True) as converters:
                 while True:
                     entry = self._queue.get()
                     if entry is None:

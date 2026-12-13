@@ -404,7 +404,7 @@ class SettingsButton(QToolButton):
         else:
             font = painter.font()
             font.setBold(True)
-            font.setPixelSize({"case": 13, "converter_auto": 9, "converter_builtin": 10, "converter_fast": 10}.get(self.icon_kind, 14))
+            font.setPixelSize({"case": 13}.get(self.icon_kind, 14))
             painter.setFont(font)
             labels = {
                 "language_zh": "中",
@@ -412,9 +412,9 @@ class SettingsButton(QToolButton):
                 "case": "Aa",
                 "regex": ".*",
                 "about": "i",
-                "converter_auto": "Auto",
-                "converter_builtin": "內建",
-                "converter_fast": "快速",
+                "converter_auto": "A",
+                "converter_builtin": "C",
+                "converter_fast": "F",
             }
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, labels.get(self.icon_kind, ""))
         painter.end()

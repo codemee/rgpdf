@@ -52,17 +52,30 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 | `word_conversion.py` | 轉換模式（`auto`、`office`、`builtin`、`builtin-fast`；`set_converter_mode`）、`_OoxmlConverter`（父行程端）、快取名稱 `ooxml-r2`／`ooxml-fast-r2`（輸出改變時請提高後綴） |
 | `ooxml_worker.py` | 子行程：隱藏的 pywebview 視窗、本機 HTTP 伺服器、組合 PDF |
 | `assets/ooxml/` | 內附 `@silurus/ooxml` 0.91.2 的 `dist/`（僅 DOCX；MIT，附其聲明）；由 `converter.html` 驅動 |
-| `conversion_service.py` | 記錄執行中項目的（已轉頁數、總頁數）；`progress()`／`running()` 供預覽區與狀態列使用 |
+| `conversion_service.py` | 記錄執行中項目的（已轉頁數、總頁數；總頁數 `-1` 表示 worker 啟動中、`0` 表示載入文件、`n` 表示逐頁算圖）；`progress()`／`running()` 供預覽區與狀態列使用 |
 
 **行程模型。** worker 以 `python -m rgpdf.ooxml_worker` 執行（封裝版為 `rgpdf.exe --ooxml-worker`，在 `bootstrap.main` 解析參數前分派）。它從隨機的 `127.0.0.1` 埠提供資源與輸入檔，並在隱藏的系統 Web 視圖（Windows 為 WebView2）中載入。行程間用原始的 stdin／stdout 檔案描述子傳送 JSON 行（`pythonw` 下 `sys.stdout` 為 `None`）：`ready`、`begin`、`progress`、`done`、`error`。`word_conversion_session()` 讓每個轉換執行緒共用一個 `_OoxmlConverter`，所以一次搜尋只啟動一次 Web 視圖；閒置 90 秒後結束，取消、逾時或任何錯誤都會強制結束，不會在狀態不明時重用。
 
-**PDF 版面。** 每頁為一張點陣圖（`high`：96 dpi 的 2 倍 PNG；`fast`：1.25 倍 JPEG 0.82），再疊上不可見文字層（render mode 3），每個字元一個字形，字型為 PyMuPDF 內建的 `cjk`。每個字元的框就是搜尋結果的螢光範圍：高度為字級的 1.1 倍，以檢視器提供的螢光範圍置中並上移 0.07 em；寬度以文字矩陣的水平縮放調整，使字形寬度等於字元格寬；相鄰字元之間不留間隙。文字層直接寫成原始內容串流：`page.insert_text` 與逐字元 `TextWriter` 每字約 3 毫秒，分組的 `TextWriter` 會打亂串流順序、使抽出的文字行破碎，而原始串流只需微秒且抽出結果相同。
+**PDF 版面。** 每頁為一張點陣圖（`high`：96 dpi 的 2 倍、無損；`fast`：1.25 倍 JPEG 0.82），再疊上不可見文字層（render mode 3），每個字元一個字形，字型為 PyMuPDF 內建的 `cjk`。每個字元的框就是搜尋結果的螢光範圍：高度為字級的 1.1 倍，以檢視器提供的螢光範圍置中並上移 0.07 em；寬度以文字矩陣的水平縮放調整，使字形寬度等於字元格寬；相鄰字元之間不留間隙。文字層直接寫成原始內容串流：`page.insert_text` 與逐字元 `TextWriter` 每字約 3 毫秒，分組的 `TextWriter` 會打亂串流順序、使抽出的文字行破碎，而原始串流只需微秒且抽出結果相同。
 
 **效能發現**（Windows、73 頁、23.8 MB 文件；完整品質 191 秒 → 41 秒，快速 18 秒）：
 - 隱藏視窗會被 Chromium 節流（解析文件 17 秒，不節流為 7 秒）。worker 設定 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`，關閉計時器節流、算圖程序背景化與遮蔽偵測。
 - `canvas.toBlob` 同樣被節流（約每頁 1 秒），頁面改用同步的 `toDataURL`。
 - Web 視圖到 Python 的傳輸約每頁 25 毫秒，不是瓶頸。
 
+**點陣圖嵌入。** `high` 由 Web 視圖送出瀏覽器（`CompressionStream`）已壓縮的 RGB 像素串流，worker 直接存成 `/FlateDecode` 影像、不再處理。先前以 PNG 呼叫 `insert_image()` 會把每頁解成原始像素（73 頁約 760 MB），`save(deflate=True)` 再一次壓縮全部，造成最後一頁後約 9 秒的停頓。現在只用 `deflate_fonts` 存檔（`deflate=True` 會連已有濾鏡的串流再壓一次），並自行設定 `/Filter`（`update_stream()` 會丟掉它）。結果：停頓降為 0.1 秒，輸出與先前逐像素相同。
+
+**啟動成本**（小文件、Windows；原本第一份文件要等約 6 秒）：
+
+| 階段 | 耗時 | 處理方式 |
+| --- | --- | --- |
+| Python 與 `pymupdf`、`webview` 匯入 | 0.4 秒 | 無法縮減 |
+| pythonnet／WinForms 與 WebView2 啟動到頁面可執行 | 約 2.8 秒 | 已是下限：GPU、`--disable-extensions` 等旗標與持久設定檔都沒有可量測的差異 |
+| 載入約 66 個算圖模組 | 1.7 秒 → 0.75 秒 | `converter.html` 依 `docx.mjs` 的靜態匯入圖在啟動時為每個模組產生 `<link rel="modulepreload">`，讓 Chromium 並行抓取而非逐一抓取；伺服器同時啟用 HTTP/1.1 keep-alive |
+| 第一次 `DocxDocument.load`（WASM 編譯、JIT） | 額外約 1.1 秒 | 頁面就緒後，趁 worker 閒置先轉換 1 KB 的 `warm.docx` |
+| 後續文件 | 每份約 0.7 秒 | 解析與排版 |
+
+剩下約 3.8 秒是「隱藏」而非消除：搜尋範圍包含 Word 時，開始搜尋就呼叫 `WordConversionService.warm_up()`，若內建轉換是首選，`word_conversion_session(warm_up=True)` 會立即啟動 worker（`_OoxmlConverter.prestart()`）。第一份文件的等待時間：未預啟動 6.1 秒，掃描 3 秒後 2.3 秒，掃描 6 秒後 1.3 秒。沒用到的 worker 仍會在閒置 90 秒後結束。`prototypes/word-preview/startup_probe.py` 可重現量測。
 **預覽繪製。** `PreviewRenderWorker` 把同一頁的所有螢光矩形當成一個路徑填色，並將邊界向外取整，相鄰字元框因此不會出現 1 像素白縫，也不會重疊混色。
 
 **限制。** 僅支援 `.docx`；文字層中上標會併入同一行（`2⁹` 抽出為 `29`）；分頁可能與 Word 不同；macOS（WKWebView）未驗證；PyInstaller spec 尚未包含 `assets/ooxml` 與 pywebview。研究紀錄、原型與剖析腳本見 `docs/rgpdf-word-preview-research.md` 與 `prototypes/word-preview/`。
