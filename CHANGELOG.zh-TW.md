@@ -4,7 +4,7 @@
 
 所有重要變更都記錄於此。不可變的發布版本使用 `vX.Y.Z`；可移動的 `latest` 標籤指向最新發布版本。
 
-## 未發布
+## 0.1.19 — 2026-12-13
 
 - 新增選用的內建 Word 轉換：安裝 `builtin-word` 額外套件後，不需要 Microsoft Word 或 LibreOffice 也能搜尋與預覽 `.docx`。設定面板新增「Word 轉換方式」按鈕，可循環切換自動、僅 Word／LibreOffice、內建、內建（快速），各自保存快取。
 - Windows 免安裝版與 macOS App 現已內含內建 Word 轉換（macOS 尚未驗證）；缺少 pywebview 時建置會失敗，Windows 冒煙測試會以打包後的執行檔轉換一份範例文件。
