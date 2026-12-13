@@ -20,6 +20,7 @@ def main() -> None:
         "theme_system", "sun", "moon", "about", "context_menu", "more",
         "browse", "add_folder", "search", "cancel", "help", "custom_color",
         "previous_page", "next_page", "zoom_out", "zoom_in", "fit_width", "fit_page", "trim_box", "select_text", "copy_page",
+        "converter_auto", "converter_builtin", "converter_fast",
     )
     for theme in ("light", "dark"):
         apply_application_theme(app, theme)

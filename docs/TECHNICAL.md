@@ -43,6 +43,42 @@ The export icon reuses the combined search icon's 14×14 px marks and 24×24 px 
 
 Each tab excludes its own concurrent search/export, while different tabs run concurrently and share conversion through the service. Cache clearing remains application-wide and disabled during work. It checks `cached_word_pdf` first, so cached PDFs from either renderer work even without an installed converter. Missing entries use the shared fingerprint-keyed conversion API and the shared conversion service; export does not perform content screening. A complete PDF is staged in the output folder before exclusive target creation, or replacement when overwrite is selected. Exclusive creation protects against targets appearing after the initial check and does not require hard links. Failed incomplete copies are removed. Per-file errors are collected while other files continue. Status-bar progress and cancellation retain completed exports and caches; closing cancels remaining work. The last output folder is saved as `export/folder`.
 
+## Built-in Word renderer
+
+An optional converter (`pip install "rgpdf[builtin-word]"`) turns `.docx` into a searchable PDF without Microsoft Word or LibreOffice, so search, preview, and highlights reuse the normal PDF pipeline unchanged. It is a third entry in `word_conversion.available_converters()`, next to `microsoft-word` and `libreoffice`.
+
+| Piece | Role |
+| --- | --- |
+| `word_conversion.py` | Converter modes (`auto`, `office`, `builtin`, `builtin-fast`; `set_converter_mode`), `_OoxmlConverter` (parent side), cache names `ooxml-r2` / `ooxml-fast-r2` (bump the suffix whenever the output changes) |
+| `ooxml_worker.py` | Child process: hidden pywebview window, local HTTP server, PDF assembly |
+| `assets/ooxml/` | Vendored `@silurus/ooxml` 0.91.2 `dist/` (DOCX only, ~8.4 MB: the transitive closure of `docx.mjs` and `docx-source-worker.mjs` plus the wasm parser and render worker; MIT, with its own notices); `converter.html` drives it. The root `.gitignore` ignores `dist/`, so it carries an exception for this folder — without it a checkout has `converter.html` but no modules and every conversion fails with `Importing a module script failed`. After changing the files, check with `uv run rgpdf --ooxml-worker src/rgpdf/assets/ooxml/warm.docx OUT.pdf` |
+| `conversion_service.py` | Records `(pages done, pages total)` per running entry (total `-1`: worker starting, `0`: loading the document, `n`: rendering pages); `progress()` / `running()` feed the preview pane and status bar |
+
+**Process model.** The worker runs as `python -m rgpdf.ooxml_worker` (frozen builds: `rgpdf.exe --ooxml-worker`, dispatched in `bootstrap.main` before argument parsing). It serves the assets and the input file from an ephemeral `127.0.0.1` port and loads them in a hidden system web view (WebView2 on Windows). JSON lines travel over the raw stdin/stdout file descriptors (`sys.stdout` is `None` under `pythonw`): `ready`, `begin`, `progress`, `done`, `error`. `word_conversion_session()` shares one `_OoxmlConverter` per renderer thread, so the web view starts once per search; it exits after 90 idle seconds, and is killed on cancel, timeout, or any error and never reused in an unknown state.
+
+**PDF layout.** Each page is a bitmap (`high`: 2× of 96 dpi, lossless; `fast`: 1.25× JPEG 0.82) plus an invisible text layer (render mode 3), one glyph per character from PyMuPDF's bundled `cjk` font. Each character's box is what search results highlight: height 1.1× font size, centred on the viewer's highlight bounds and nudged up 0.07 em; width set by a horizontal text-matrix scale so the glyph advance equals the character cell; no gap between neighbours. The text layer is written as a raw content stream: `page.insert_text` and per-character `TextWriter` cost about 3 ms per character, grouped `TextWriter`s reorder the stream and fragment extracted lines, while the raw stream costs microseconds and extracts identically.
+
+**Performance findings** (Windows, 73-page, 23.8 MB document; 191 s → 41 s full quality, 18 s fast):
+- Hidden windows are throttled by Chromium (document parsing 17 s instead of 7 s). The worker sets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` to disable timer throttling, renderer backgrounding, and occlusion tracking.
+- `canvas.toBlob` is also throttled (~1 s/page); the page uses the synchronous `toDataURL`.
+- Transfer between the web view and Python is about 25 ms per page; it is not a bottleneck.
+
+**Bitmap embedding.** For `high` the web view sends an RGB pixel stream already deflated by the browser (`CompressionStream`), and the worker stores it as a `/FlateDecode` image untouched. Going through `insert_image()` with a PNG decoded every page to raw pixels (~760 MB for 73 pages) and `save(deflate=True)` then compressed them all at once, a ~9 s stall after the last page. The worker saves with `deflate_fonts` only, because `deflate=True` also deflates streams that already have a filter, and sets `/Filter` itself because `update_stream()` drops it. Result: the stall is 0.1 s, the output is pixel-identical.
+
+**Start-up cost** (small document, Windows; the first file used to wait about 6 s):
+
+| Stage | Time | What was done |
+| --- | --- | --- |
+| Python + `pymupdf` + `webview` imports | 0.4 s | Not reducible |
+| pythonnet / WinForms + WebView2 until the page runs | ~2.8 s | Floor: GPU, `--disable-extensions` and similar flags, and a persistent profile changed nothing measurable |
+| Loading ~66 renderer modules | 1.7 s → 0.75 s | `converter.html` gets a `<link rel="modulepreload">` per module, generated from the static import graph of `docx.mjs` at start-up, so Chromium fetches them in parallel instead of one by one; the server also uses HTTP/1.1 keep-alive |
+| First `DocxDocument.load` (WASM compile, JIT) | ~1.1 s extra | The page converts the 1 KB `warm.docx` right after it is ready, while the worker is idle |
+| Later documents | ~0.7 s each | Parse and layout |
+
+The remaining ~3.8 s is hidden rather than removed: `WordConversionService.warm_up()` is called when a search with Word files in scope starts, and `word_conversion_session(warm_up=True)` then launches the worker at once (`_OoxmlConverter.prestart()`) if the built-in converter is the first choice. The first document waited 6.1 s without it, 2.3 s after a 3 s scan, and 1.3 s after a 6 s scan. An unused worker exits after the usual 90 idle seconds. `prototypes/word-preview/startup_probe.py` reproduces the measurements.
+**Preview drawing.** `PreviewRenderWorker` fills all highlight rectangles of a page as one path and rounds their edges outwards, so neighbouring character boxes meet without 1 px seams and without double-blended overlaps.
+
+**Limits.** `.docx` only; superscripts are flattened into the line in the text layer (`2⁹` is extracted as `29`); pagination may differ from Word; macOS (WKWebView) is unverified. Research notes, prototypes, and profiling scripts: `docs/rgpdf-word-preview-research.md` and `prototypes/word-preview/`.
 ## Search pipeline
 
 1. `discover_documents` enumerates the file types selected by `SearchOptions.search_scope` in stable relative-path order. Recursion is controlled by `SearchOptions.recursive`. `SearchOptions.stem_glob` optionally filters the complete `Path.stem` (only the final extension is removed) with case-folded `fnmatchcase` glob matching. Empty means no filter. This filter also applies to explicitly supplied `paths` before reading or conversion, so progress and scanned counts include only eligible files. It is independent of content regex/case settings and never matches parent directories.
@@ -148,6 +184,8 @@ README icons are exported by `uv run python scripts/generate_toolbar_icons.py`: 
 ## Testing and packaging
 
 The Windows spec uses PyInstaller `COLLECT` (onedir): a versioned ZIP contains an `rgPDF` root folder with `rgpdf.exe` and its adjacent `_internal` dependencies. Both the archive step and extracted-bundle startup check use that exact folder name. It does not extract an embedded runtime on startup or populate a persistent runtime cache. The macOS App bundle remains a directory bundle. A custom runtime hook defers PyInstaller's QtCore resource registration until GUI ownership is established; its normal plugin environment setup remains intact.
+
+**Built-in Word converter in the bundles.** Both specs call `builtin_word_bundle()` from `scripts/pyi_builtin_word.py`, which adds `assets/ooxml`, the platform's pywebview backend (`winforms`/`edgechromium` or `cocoa`) as hidden imports, drops the unused backends (GTK, Qt, Android, CEF), and copies the licence files of pywebview and its dependencies into `licenses/`. Build with `uv sync --extra builtin-word`; without it the spec stops with an error instead of shipping a bundle that silently lacks the feature (CI passes the extra to `uv sync` and `uv run`). A frozen build starts its worker by re-running itself with `--ooxml-worker` (handled first in `bootstrap.main`). The Windows smoke test converts the bundled `warm.docx` through `rgpdf.exe --ooxml-worker SOURCE DESTINATION` and checks for a PDF; the macOS smoke test does the same but only warns, because WKWebView is unverified. Windows bundle: 168 MB, of which the renderer assets are about 10 MB.
 
 `bootstrap.py` calls `freeze_support` first so frozen PDF workers bypass GUI IPC, then handles CLI arguments using `cli.py`. `instance.py` starts a bounded JSON queue before importing `app.py`, loading settings, or cleaning Word caches. Windows uses a named pipe; POSIX uses a user-owned mode-0600 Unix socket and a locked file in the temporary directory to serialize startup and recover stale sockets. No pickle is accepted. Concurrent first launches select one owner; secondary launches use bounded connection/retry timeouts and exit after queue acceptance. Queue acceptance can precede actual GUI processing. Closing stops acceptance. A Qt timer drains requests on the GUI thread, reuses folder tabs and restores/activates the window; Windows senders grant foreground permission. Path resolution and filesystem checks happen after forwarding, not in the lightweight sender. `--new-window` creates an independent window outside this primary-instance endpoint.
 

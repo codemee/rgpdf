@@ -23,6 +23,7 @@ class _Entry:
     cancel: Event = field(default_factory=Event)
     users: int = 0
     state: str = "queued"
+    progress: tuple | None = None  # (pages done, pages total) while converting
 
 
 class ConversionTicket:
@@ -76,11 +77,20 @@ class WordConversionService(QObject):
                 else:
                     self._entries[key] = entry
                     self._queue.put(entry)
-                    if self._thread is None:
-                        self._thread = Thread(target=self._run, name="rgpdf-word-renderer")
-                        self._thread.start()
+                    self._ensure_thread()
             entry.users += 1
             return ConversionTicket(self, entry)
+
+    def _ensure_thread(self):
+        if self._thread is None:
+            self._thread = Thread(target=self._run, name="rgpdf-word-renderer")
+            self._thread.start()
+
+    def warm_up(self):
+        """Get the renderer thread (and, if it is the first choice, the built-in worker) ready ahead of the first file."""
+        with self._lock:
+            if not self._closed:
+                self._ensure_thread()
 
     def prepare(self, path, cancel_event=None):
         ticket = self.submit(path)
@@ -107,6 +117,22 @@ class WordConversionService(QObject):
                     return entry.state, position
         return "confirming", 0
 
+    def progress(self, path):
+        """Return (pages done, pages total) if path is being converted with progress reporting."""
+        with self._lock:
+            entry = self._running
+            if entry is not None and entry.path == Path(path).resolve():
+                return entry.progress
+        return None
+
+    def running(self):
+        """Return (path, pages done, pages total) of the document being converted, if any."""
+        with self._lock:
+            entry = self._running
+            if entry is not None and entry.progress:
+                return entry.path, *entry.progress
+        return None
+
     def is_busy(self):
         with self._lock:
             return bool(self._entries or self._running)
@@ -114,7 +140,7 @@ class WordConversionService(QObject):
     def _run(self):
         # COM and its lazy Word instance live exclusively on this thread.
         try:
-            with word_conversion_session() as converters:
+            with word_conversion_session(warm_up=True) as converters:
                 while True:
                     entry = self._queue.get()
                     if entry is None:
@@ -128,6 +154,7 @@ class WordConversionService(QObject):
                         self.changed.emit(entry.path, entry.state, 0)
                         result = cached_word_pdf(entry.path) or convert_word_to_pdf(
                             entry.path, converters=converters, cancel_event=entry.cancel,
+                            progress=lambda done, total: setattr(entry, "progress", (done, total)),
                         )
                         if self.fingerprint(entry.path) != entry.key:
                             result.unlink(missing_ok=True)

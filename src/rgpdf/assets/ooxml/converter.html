@@ -1,0 +1,90 @@
+<!doctype html>
+<meta charset="utf-8">
+<!--modulepreload-->
+<script type="module">
+// Converts the document served at /__input.docx. Started by the Python worker through
+// window.__convert(options); every page is reported through window.pywebview.api.
+// Pays the one-off costs (module graph, WASM compile, JIT) on a tiny document while the
+// worker is idle, so the first real document starts as fast as the later ones.
+let warmed = null;
+function warmUp() {
+  warmed = (async () => {
+    try {
+      const { DocxDocument } = await import('./dist/docx.mjs');
+      const buf = await (await fetch('./warm.docx')).arrayBuffer();
+      const doc = await DocxDocument.load(buf);
+      await doc.waitUntilLayoutComplete();
+      const canvas = document.createElement('canvas');
+      const { widthPt } = doc.pageSize(0);
+      await doc.renderPage(canvas, 0, { width: widthPt * 96 / 72, dpr: 1 });
+      await doc.collectPageRuns(0, { width: widthPt * 96 / 72 });
+      doc.destroy();
+    } catch (_) { /* warming is best effort */ }
+  })();
+}
+
+async function deflatedRgb(canvas) {
+  const flat = document.createElement('canvas');
+  flat.width = canvas.width; flat.height = canvas.height;
+  const context = flat.getContext('2d', { alpha: false, willReadFrequently: true });
+  context.fillStyle = '#fff'; context.fillRect(0, 0, flat.width, flat.height);
+  context.drawImage(canvas, 0, 0);
+  const rgba = context.getImageData(0, 0, flat.width, flat.height).data;
+  const rgb = new Uint8Array(flat.width * flat.height * 3);
+  for (let i = 0, j = 0; i < rgba.length; i += 4, j += 3) {
+    rgb[j] = rgba[i]; rgb[j + 1] = rgba[i + 1]; rgb[j + 2] = rgba[i + 2];
+  }
+  const packed = new Blob([rgb]).stream().pipeThrough(new CompressionStream('deflate'));
+  const blob = await new Response(packed).blob();
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(',')[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function convert(options) {
+  const api = window.pywebview.api;
+  let doc = null;
+  try {
+    if (warmed) await warmed;
+    const { DocxDocument } = await import('./dist/docx.mjs');
+    const buf = await (await fetch('/__input.docx', { cache: 'no-store' })).arrayBuffer();
+    doc = await DocxDocument.load(buf);
+    await doc.waitUntilLayoutComplete();
+    await api.begin(doc.pageCount);
+    for (let i = 0; i < doc.pageCount; i++) {
+      const { widthPt, heightPt } = doc.pageSize(i);
+      const cssW = widthPt * 96 / 72;
+      const canvas = document.createElement('canvas');
+      await doc.renderPage(canvas, i, { width: cssW, dpr: options.scale });
+      const runs = await doc.collectPageRuns(i, { width: cssW });
+      // Synchronous on purpose: canvas.toBlob is throttled in a hidden window (~1 s per page).
+      let encoding = 'image';
+      let b64;
+      if (options.format === 'jpeg') {
+        b64 = canvas.toDataURL('image/jpeg', options.jpeg_quality).split(',')[1];
+      } else {
+        // Lossless: hand the worker an RGB pixel stream already deflated by the browser, which it embeds
+        // in the PDF as is. (A PNG would carry an alpha channel, and decoding it in Python and deflating
+        // everything at save time stalled the end of a conversion for ~9 s on a 73-page document.)
+        encoding = 'rgb-deflate';
+        b64 = await deflatedRgb(canvas);
+      }      const slim = runs.filter(r => r.text).map(r => ({
+        t: r.text, x: r.x, y: r.y, w: r.w, h: r.h, fs: r.fontSize,
+        hb: r.highlightBounds || null,
+        c: (r.clusterBoxes || []).map(c => [c.start, c.end, c.x, c.width]),
+      }));
+      await api.page(i, widthPt, heightPt, cssW, b64, JSON.stringify(slim), encoding, canvas.width, canvas.height);
+    }
+    await api.done('');
+  } catch (e) {
+    await api.done(String((e && e.stack) || e));
+  } finally {
+    try { doc && doc.destroy(); } catch (_) { /* already released */ }
+  }
+}
+window.__convert = convert;
+window.addEventListener('pywebviewready', () => { window.pywebview.api.ready(); warmUp(); });
+</script>

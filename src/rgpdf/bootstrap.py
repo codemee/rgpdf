@@ -36,6 +36,10 @@ def _trace(event, started):
 def main(argv=None, *, _instance_factory=LocalInstance) -> int:
     multiprocessing.freeze_support()  # Frozen PDF workers must bypass GUI IPC.
     started = time.monotonic()
+    raw_arguments = sys.argv[1:] if argv is None else list(argv)
+    if raw_arguments[:1] == ['--ooxml-worker']:  # Internal: frozen builds re-run themselves as the converter.
+        from rgpdf.ooxml_worker import main as worker_main
+        return worker_main(raw_arguments[1:])
     arguments = parse_arguments(argv)
     if arguments.install_context_menu or arguments.remove_context_menu:
         from rgpdf.context_menu import set_enabled

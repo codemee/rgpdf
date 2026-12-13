@@ -4,16 +4,19 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from queue import Empty, Queue
 from threading import Event
 
 
@@ -130,16 +133,27 @@ def _word_to_pdf(source: Path, destination: Path, cancel_event: Event | None) ->
 
 
 @contextmanager
-def word_conversion_session() -> Iterator[list[Converter]]:
-    """Reuse one Word application per search, without starting it on cache hits."""
+def word_conversion_session(warm_up: bool = False) -> Iterator[list[Converter]]:
+    """Reuse one Word application per search, without starting it on cache hits.
+
+    With `warm_up` the built-in converter's process is started right away when it would be the
+    first choice, so its ~5 s start-up overlaps with the search instead of delaying the first file.
+    """
     word = _WordConverter()
+    builtin = _OoxmlConverter()
+    shared = {
+        _word_to_pdf: word,
+        _ooxml_to_pdf: lambda source, destination, cancel: builtin.convert(source, destination, cancel, "high"),
+        _ooxml_fast_to_pdf: lambda source, destination, cancel: builtin.convert(source, destination, cancel, "fast"),
+    }
     try:
-        yield [
-            (name, word if convert is _word_to_pdf else convert)
-            for name, convert in available_converters()
-        ]
+        converters = [(name, shared.get(convert, convert)) for name, convert in available_converters()]
+        if warm_up and converters and converters[0][0] in (OOXML_NAME, OOXML_FAST_NAME):
+            builtin.prestart()
+        yield converters
     finally:
         word.close()
+        builtin.close()
 
 
 def _libreoffice_to_pdf(source: Path, destination: Path, cancel_event: Event | None) -> None:
@@ -194,9 +208,260 @@ def _libreoffice_to_pdf(source: Path, destination: Path, cancel_event: Event | N
             generated.replace(destination)
 
 
+_progress_local = threading.local()
+
+
+class _OoxmlConverter:
+    """A long-lived child process that converts documents one after another.
+
+    The web view starts once and is reused for every document of a search; it is shut
+    down after a period without work so an idle application holds no extra process.
+    """
+
+    IDLE_SECONDS = 90
+    START_TIMEOUT = 120
+    JOB_TIMEOUT = 900
+
+    def __init__(self) -> None:
+        self._process: subprocess.Popen | None = None
+        self._events: Queue = Queue()
+        self._stderr = None
+        self._lock = threading.RLock()
+        self._busy = False
+        self._idle_timer: threading.Timer | None = None
+        self._ready = False
+
+    def convert(
+        self, source: Path, destination: Path, cancel_event: Event | None, quality: str = "high"
+    ) -> None:
+        progress = getattr(_progress_local, "callback", None)
+        with self._lock:
+            self._busy = True
+            self._cancel_idle_timer()
+            try:
+                if progress:  # total -1: starting the worker, 0: loading the document, then 1..n: pages
+                    progress(0, 0 if self._ready else -1)
+                self._ensure_started(cancel_event)
+                if progress and self._ready:
+                    progress(0, 0)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                self._send({"source": str(source.resolve()), "destination": str(destination.resolve()),
+                            "quality": quality})
+                self._wait_for_result(cancel_event, progress)
+            except BaseException:
+                self._terminate()  # never reuse a worker in an unknown state
+                raise
+            finally:
+                self._busy = False
+                if self._process is not None:
+                    self._schedule_idle_close()
+
+    def prestart(self) -> None:
+        """Launch the worker without waiting for it; the first convert() then only waits for what is left."""
+        with self._lock:
+            if self._busy or (self._process is not None and self._process.poll() is None):
+                return
+            try:
+                self._spawn()
+            except OSError:
+                return  # convert() will report the failure
+            self._schedule_idle_close()
+
+    def close(self) -> None:
+        with self._lock:
+            self._cancel_idle_timer()
+            self._terminate()
+
+    # --- process management ---
+    def _command(self) -> list[str]:
+        if getattr(sys, "frozen", False):
+            return [sys.executable, "--ooxml-worker"]
+        return [sys.executable, "-m", "rgpdf.ooxml_worker"]
+
+    def _ensure_started(self, cancel_event: Event | None) -> None:
+        if self._process is None or self._process.poll() is not None:
+            self._terminate()
+            self._spawn()
+        if self._ready:
+            return
+        event = self._next_event(cancel_event, self.START_TIMEOUT, "Built-in converter did not start in time.")
+        if event.get("event") != "ready":
+            raise WordConversionError(event.get("message") or "Built-in converter failed to start.")
+        self._ready = True
+
+    def _spawn(self) -> None:
+        self._ready = False
+        self._events = Queue()
+        self._stderr = tempfile.TemporaryFile()
+        self._process = subprocess.Popen(
+            self._command(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self._stderr,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+        threading.Thread(
+            target=self._read_events, args=(self._process, self._events), name="rgpdf-ooxml-reader", daemon=True
+        ).start()
+
+    @staticmethod
+    def _read_events(process: subprocess.Popen, events: Queue) -> None:
+        try:
+            for raw in process.stdout:
+                try:
+                    events.put(json.loads(raw))
+                except ValueError:
+                    continue
+        finally:
+            events.put(None)  # EOF: the worker exited
+
+    def _send(self, job: dict) -> None:
+        try:
+            self._process.stdin.write(json.dumps(job).encode("utf-8") + b"\n")
+            self._process.stdin.flush()
+        except OSError as exc:
+            raise WordConversionError(self._failure_detail() or str(exc)) from exc
+
+    def _next_event(self, cancel_event: Event | None, timeout: float, message: str) -> dict:
+        deadline = time.monotonic() + timeout
+        while True:
+            if cancel_event and cancel_event.is_set():
+                raise ConversionCancelled("Word conversion was cancelled.")
+            if time.monotonic() >= deadline:
+                raise WordConversionError(message)
+            try:
+                event = self._events.get(timeout=0.1)
+            except Empty:
+                continue
+            if event is None:
+                raise WordConversionError(self._failure_detail() or "Built-in converter stopped unexpectedly.")
+            return event
+
+    def _wait_for_result(self, cancel_event: Event | None, progress) -> None:
+        total = 0
+        while True:
+            event = self._next_event(cancel_event, self.JOB_TIMEOUT, "Built-in converter timed out.")
+            kind = event.get("event")
+            if kind == "begin":
+                total = event.get("total", 0)
+                if progress:
+                    progress(0, total)
+            elif kind == "progress":
+                if progress:
+                    progress(event.get("page", 0), event.get("total", total))
+            elif kind == "done":
+                return
+            elif kind == "error":
+                raise WordConversionError(event.get("message") or "Built-in converter failed.")
+
+    def _failure_detail(self) -> str:
+        if self._stderr is None:
+            return ""
+        try:
+            self._stderr.seek(0)
+            return self._stderr.read().decode("utf-8", "replace").strip()[-800:]
+        except (OSError, ValueError):
+            return ""
+
+    def _terminate(self) -> None:
+        process, self._process = self._process, None
+        self._ready = False
+        if process is not None:
+            try:
+                if process.stdin:
+                    process.stdin.close()
+            except OSError:
+                pass
+            if process.poll() is None:
+                process.kill()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            if process.stdout:
+                process.stdout.close()
+        if self._stderr is not None:
+            self._stderr.close()
+            self._stderr = None
+
+    # --- idle shutdown ---
+    def _schedule_idle_close(self) -> None:
+        self._cancel_idle_timer()
+        self._idle_timer = threading.Timer(self.IDLE_SECONDS, self._close_if_idle)
+        self._idle_timer.daemon = True
+        self._idle_timer.start()
+
+    def _cancel_idle_timer(self) -> None:
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+            self._idle_timer = None
+
+    def _close_if_idle(self) -> None:
+        with self._lock:
+            if not self._busy:
+                self._terminate()
+
+
+def _ooxml_to_pdf(source: Path, destination: Path, cancel_event: Event | None) -> None:
+    """Render with the bundled viewer (no Office or LibreOffice needed); full quality."""
+    converter = _OoxmlConverter()
+    try:
+        converter.convert(source, destination, cancel_event, "high")
+    finally:
+        converter.close()
+
+
+def _ooxml_fast_to_pdf(source: Path, destination: Path, cancel_event: Event | None) -> None:
+    """Same renderer with a lower-resolution JPEG bitmap: faster and much smaller."""
+    converter = _OoxmlConverter()
+    try:
+        converter.convert(source, destination, cancel_event, "fast")
+    finally:
+        converter.close()
+
+def _ooxml_available() -> bool:
+    from rgpdf.ooxml_worker import webview_available
+
+    return webview_available()
+
+
+def builtin_converter_available() -> bool:
+    return _ooxml_available()
+
+
+# Names double as cache keys; bump the suffix whenever the built-in renderer output changes.
+OOXML_NAME = "ooxml-r2"
+OOXML_FAST_NAME = "ooxml-fast-r2"
+
+# Which converters may be used: "auto" tries Word, then LibreOffice, then the built-in
+# renderer; "office" never uses the built-in one; "builtin" uses only the built-in one.
+CONVERTER_MODES = ("auto", "office", "builtin", "builtin-fast")
+_converter_mode = "auto"
+
+
+def set_converter_mode(mode: str) -> None:
+    global _converter_mode
+    _converter_mode = mode if mode in CONVERTER_MODES else "auto"
+
+
+def converter_mode() -> str:
+    return _converter_mode
+
+
+def _converter_names() -> tuple[str, ...]:
+    if _converter_mode == "builtin":
+        return (OOXML_NAME,)
+    if _converter_mode == "builtin-fast":
+        return (OOXML_FAST_NAME,)
+    if _converter_mode == "office":
+        return ("microsoft-word", "libreoffice")
+    return ("microsoft-word", "libreoffice", OOXML_NAME)
+
+
 def available_converters() -> list[Converter]:
     converters: list[Converter] = []
-    if sys.platform == "win32":
+    names = _converter_names()
+    if "microsoft-word" in names and sys.platform == "win32":
         try:
             import pythoncom  # noqa: F401
             import win32com.client  # noqa: F401
@@ -204,8 +469,12 @@ def available_converters() -> list[Converter]:
             pass
         else:
             converters.append(("microsoft-word", _word_to_pdf))
-    if _libreoffice_executable() is not None:
+    if "libreoffice" in names and _libreoffice_executable() is not None:
         converters.append(("libreoffice", _libreoffice_to_pdf))
+    if OOXML_NAME in names and _ooxml_available():
+        converters.append((OOXML_NAME, _ooxml_to_pdf))
+    if OOXML_FAST_NAME in names and _ooxml_available():
+        converters.append((OOXML_FAST_NAME, _ooxml_fast_to_pdf))
     return converters
 
 
@@ -226,7 +495,7 @@ def _cache_path(source: Path, converter_name: str, cache_root: Path) -> Path:
 
 def cached_word_pdf(source: Path) -> Path | None:
     """Return a valid rendering without starting a converter or requiring one installed."""
-    for name in ("microsoft-word", "libreoffice"):
+    for name in _converter_names():
         destination = _cache_path(source, name, _cache_root())
         if destination.is_file() and destination.stat().st_size:
             stat = destination.stat()
@@ -320,12 +589,14 @@ def convert_word_to_pdf(
     cache_root: Path | None = None,
     converters: list[Converter] | None = None,
     conversion_started: Callable[[], None] | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> Path:
-    """Convert *source* to a cached PDF using Word first, then LibreOffice."""
+    """Convert *source* to a cached PDF using Word, then LibreOffice, then the built-in renderer."""
     candidates = available_converters() if converters is None else converters
     if not candidates:
         raise WordConversionError(
-            "Microsoft Word or LibreOffice is required to search Word documents."
+            "No Word converter is available. Install Microsoft Word or LibreOffice, "
+            "or enable the built-in converter."
         )
 
     root = cache_root or _cache_root()
@@ -347,7 +618,11 @@ def convert_word_to_pdf(
         try:
             if conversion_started:
                 conversion_started()
-            convert(source, temporary, cancel_event)
+            _progress_local.callback = progress
+            try:
+                convert(source, temporary, cancel_event)
+            finally:
+                _progress_local.callback = None
             if not temporary.is_file() or not temporary.stat().st_size:
                 raise WordConversionError(f"{name} produced an empty PDF file.")
             temporary.replace(destination)

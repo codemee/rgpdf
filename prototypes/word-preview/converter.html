@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<script type="module">
+const SCALE = 2;  // device pixel ratio for the page bitmap
+async function main() {
+  const api = window.pywebview.api;
+  try {
+    const { DocxDocument } = await import('./node_modules/@silurus/ooxml/dist/docx.mjs');
+    const buf = await (await fetch('/__input.docx')).arrayBuffer();
+    const doc = await DocxDocument.load(buf);
+    await doc.waitUntilLayoutComplete();
+    await api.begin(doc.pageCount);
+    const MAX = +(new URLSearchParams(location.search).get('max') || 1e9), FMT = new URLSearchParams(location.search).get('fmt') || 'png';
+    for (let i = 0; i < Math.min(doc.pageCount, MAX); i++) {
+      const T = [performance.now()];
+      const { widthPt, heightPt } = doc.pageSize(i);
+      const cssW = widthPt * 96 / 72;
+      const canvas = document.createElement('canvas');
+      await doc.renderPage(canvas, i, { width: cssW, dpr: SCALE }); T.push(performance.now());
+      const runs = await doc.collectPageRuns(i, { width: cssW }); T.push(performance.now());
+      const b64 = canvas.toDataURL(FMT==='jpg' ? 'image/jpeg' : 'image/png', 0.85).split(',')[1];
+      const slim = runs.filter(r => r.text).map(r => ({
+        t: r.text, x: r.x, y: r.y, w: r.w, h: r.h, fs: r.fontSize,
+        hb: r.highlightBounds || null,
+        c: (r.clusterBoxes || []).map(c => [c.start, c.end, c.x, c.width]),
+        story: r.source && r.source.story || null,
+      }));
+      T.push(performance.now()); const st = T.slice(1).map((v,k)=>Math.round(v-T[k])).join('/') + ' b64KB=' + (b64.length/1024|0);
+      await api.page(i, widthPt, heightPt, cssW, canvas.width, canvas.height, b64, JSON.stringify(slim), st);
+    }
+    await api.done('');
+  } catch (e) { await api.done(String(e && e.stack || e)); }
+}
+window.addEventListener('pywebviewready', main);
+</script>
+
+
+

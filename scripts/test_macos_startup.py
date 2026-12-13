@@ -64,7 +64,30 @@ def main(argv=None):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
+    check_builtin_converter(args.binary)
     return 0
+
+
+def check_builtin_converter(binary: Path) -> None:
+    """Convert the bundled sample with the built-in Word converter.
+
+    Only warns on failure: the converter (WKWebView) has not been verified on macOS, and an optional
+    feature must not block a release. Change the warning into an error once it has been verified.
+    """
+    sample = next(binary.resolve().parents[1].rglob('warm.docx'), None)   # where PyInstaller puts data varies
+    if sample is None:
+        print('::warning::Built-in converter assets are missing from the App', flush=True)
+        return
+    with tempfile.TemporaryDirectory(prefix='rgpdf-macos-convert-') as directory:
+        result = Path(directory) / 'converted.pdf'
+        try:
+            completed = subprocess.run([str(binary.resolve()), '--ooxml-worker', str(sample), str(result)],
+                                       timeout=180, capture_output=True, text=True)
+            ok = completed.returncode == 0 and result.is_file() and result.read_bytes()[:5] == b'%PDF-'
+            detail = completed.stderr.strip()[-500:]
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            ok, detail = False, str(exc)
+    print('Built-in converter: ok' if ok else f'::warning::Built-in converter failed on macOS: {detail}', flush=True)
 
 
 if __name__ == '__main__':

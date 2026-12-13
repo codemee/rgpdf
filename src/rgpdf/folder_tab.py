@@ -71,6 +71,7 @@ class FolderTab(QWidget):
         self._closing = False
         self._search_progress_state: tuple[int, int, str] | None = None
         self._converting_word_name = ""
+        self._conversion_progress = None  # (path, pages done, pages total) from the shared renderer
         self._screening_state = None
         self._candidate_count = 0
         self.documents: list[DocumentMatch | PreliminaryDocument] = []
@@ -109,6 +110,7 @@ class FolderTab(QWidget):
         self.language_button = self._settings_button()
         self.context_menu_button = SettingsButton("context_menu", checkable=True)
         self.theme_button = self._settings_button()
+        self.converter_button = self._settings_button()
         self.regex_button = self._settings_button(checkable=True)
         self.regex_button.setChecked(use_regex)
         self.line_wrap_button = self._settings_button(checkable=True)
@@ -234,7 +236,7 @@ class FolderTab(QWidget):
         self.settings_menu.setAttribute(Qt.WidgetAttribute.WA_NoMouseReplay)
         self.settings_panel = QWidget()
         self.settings_panel.setObjectName("settingsPanel")
-        self.settings_panel.setMinimumWidth(290)
+        self.settings_panel.setFixedWidth(330)   # long descriptions wrap instead of being cut off
         panel_layout = QVBoxLayout(self.settings_panel)
         panel_layout.setContentsMargins(12, 10, 12, 10)
         panel_layout.setSpacing(SettingsButton.SPACING)
@@ -244,12 +246,13 @@ class FolderTab(QWidget):
         self.settings_panel_labels = {}
         for key, button in (
             ("context", self.context_menu_button), ("language", self.language_button),
-            ("theme", self.theme_button),
+            ("theme", self.theme_button), ("converter", self.converter_button),
         ):
             row = QHBoxLayout()
             row.setSpacing(8)
             row.addWidget(button)
             label = QLabel()
+            label.setWordWrap(True)
             self.settings_panel_labels[key] = label
             row.addWidget(label, 1)
             panel_layout.addLayout(row)
@@ -392,6 +395,10 @@ class FolderTab(QWidget):
         self.overflow_button.setToolTip(self.t("more_tools"))
         self.settings_panel_labels["language"].setText(self.language_button.toolTip())
         self.settings_panel_labels["theme"].setText(self.theme_button.toolTip())
+        self.settings_panel_labels["converter"].setText(self.converter_button.toolTip())
+        builtin_available = self.host.builtin_converter_available
+        self.converter_button.setVisible(builtin_available)
+        self.settings_panel_labels["converter"].setVisible(builtin_available)
         state = self.t("enabled" if self.context_menu_button.isChecked() else "disabled")
         self.settings_panel_labels["context"].setText(f"{self.t('context_title')}：{state}")
 
@@ -554,6 +561,7 @@ class FolderTab(QWidget):
         self.language_button.clicked.connect(self._cycle_language)
         self.context_menu_button.clicked.connect(self._toggle_panel_integration)
         self.theme_button.clicked.connect(self._cycle_theme)
+        self.converter_button.clicked.connect(self._cycle_converter)
         self.recursive_button.toggled.connect(self._recursive_changed)
         self.case_button.toggled.connect(self._case_changed)
         self.whole_word_button.toggled.connect(self._whole_word_changed)
@@ -772,6 +780,8 @@ class FolderTab(QWidget):
         self._set_status(self.t("preparing_search"))
         self._set_searching(True)
 
+        if options.search_scope in ("word", "all"):
+            self.host.conversions.warm_up()  # the built-in converter takes seconds to start; overlap it with the scan
         worker = SearchWorker(options, passwords=self._pdf_passwords, conversion_service=self.host.conversions)
         worker.signals.password_required.connect(
             lambda request, owner=worker: self._request_pdf_password(owner, request)
@@ -888,7 +898,14 @@ class FolderTab(QWidget):
         if self._search_progress_state is not None:
             current, total, name = self._search_progress_state
             stages.append(self.t("searching", current=current, total=total, name=name))
-        if self._converting_word_name:
+        tracked = self._conversion_progress and any(
+            Path(known).resolve() == self._conversion_progress[0] for known in self._document_indexes
+        )
+        if tracked:
+            path, done, total = self._conversion_progress
+            key = "converting_word_pages" if total > 0 else "converting_word_loading" if total == 0 else "converting_word_starting"
+            stages.append(self.t(key, name=path.name, done=done, total=total))
+        elif self._converting_word_name:
             stages.append(self.t("converting_word", name=self._converting_word_name))
         pending = sum(isinstance(doc, PreliminaryDocument) and doc.path not in self._pending_errors
                       for doc in self.documents)
@@ -1107,6 +1124,9 @@ class FolderTab(QWidget):
     def _cycle_theme(self):
         self.host._cycle_theme()
 
+    def _cycle_converter(self):
+        self.host._cycle_converter_mode()
+
     def _recursive_changed(self, checked: bool) -> None:
         self.settings.setValue("search/recursive", checked)
         self._refresh_settings_buttons()
@@ -1181,6 +1201,15 @@ class FolderTab(QWidget):
             f"{self.t('theme')}：{self.t(self.theme_preference)}"
         )
         self.theme_button.setAccessibleName(self.theme_button.toolTip())
+        mode = self.host.converter_mode
+        self.converter_button.set_icon_kind(
+            {"auto": "converter_auto", "office": "scope_word", "builtin": "converter_builtin",
+             "builtin-fast": "converter_fast"}[mode]
+        )
+        self.converter_button.setToolTip(
+            f"{self.t('word_converter')}：{self.t('converter_' + mode.replace('-', '_'))}"
+        )
+        self.converter_button.setAccessibleName(self.converter_button.toolTip())
         self._refresh_settings_panel()
         self.recursive_button.set_icon_kind("recursive")
         self.recursive_button.setToolTip(
@@ -1323,7 +1352,13 @@ class FolderTab(QWidget):
                     break
 
     def _refresh_pending_preview(self):
-        if self._closing or not self.isVisible():
+        if self._closing:
+            return
+        running = self.host.conversions.running()
+        if running != self._conversion_progress:  # page progress of the Word document being converted
+            self._conversion_progress = running
+            self._refresh_search_status()
+        if not self.isVisible():
             return
         item = self.file_list.currentItem()
         row = self.file_list.indexOfTopLevelItem(item) if item else -1
@@ -1337,4 +1372,10 @@ class FolderTab(QWidget):
             return
         state, ahead = self.host.conversions.state(document.path)
         key = {"queued": "preview_queued", "converting": "preview_converting"}.get(state, "preview_confirming")
+        progress = self.host.conversions.progress(document.path) if state == "converting" else None
+        if progress:
+            key = ("preview_converting_pages" if progress[1] > 0 else "preview_loading_document"
+                   if progress[1] == 0 else "preview_starting_converter")
+            self.preview.update_pending(self.t(key, done=progress[0], total=progress[1]))
+            return
         self.preview.update_pending(self.t(key, ahead=ahead))
