@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<script type="module">
+const SCALE = 2;  // device pixel ratio for the page bitmap
+async function main() {
+  const api = window.pywebview.api;
+  try {
+    const { DocxDocument } = await import('./node_modules/@silurus/ooxml/dist/docx.mjs');
+    const buf = await (await fetch('/__input.docx')).arrayBuffer();
+    const doc = await DocxDocument.load(buf);
+    await doc.waitUntilLayoutComplete();
+    await api.begin(doc.pageCount);
+    for (let i = 0; i < doc.pageCount; i++) {
+      const { widthPt, heightPt } = doc.pageSize(i);
+      const cssW = widthPt * 96 / 72;
+      const canvas = document.createElement('canvas');
+      await doc.renderPage(canvas, i, { width: cssW, dpr: SCALE });
+      const runs = await doc.collectPageRuns(i, { width: cssW });
+      const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+      const b64 = await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result.split(',')[1]); f.readAsDataURL(blob); });
+      const slim = runs.filter(r => r.text).map(r => ({
+        t: r.text, x: r.x, y: r.y, w: r.w, h: r.h, fs: r.fontSize,
+        hb: r.highlightBounds || null,
+        c: (r.clusterBoxes || []).map(c => [c.start, c.end, c.x, c.width]),
+        story: r.source && r.source.story || null,
+      }));
+      await api.page(i, widthPt, heightPt, cssW, canvas.width, canvas.height, b64, JSON.stringify(slim));
+    }
+    await api.done('');
+  } catch (e) { await api.done(String(e && e.stack || e)); }
+}
+window.addEventListener('pywebviewready', main);
+</script>
