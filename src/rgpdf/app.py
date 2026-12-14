@@ -31,19 +31,21 @@ QFrame#folderTabs {
 }
 QTabBar#folderTabBar { background: palette(window); qproperty-drawBase: 0; }
 QTabBar#folderTabBar::tab {
-    background: palette(window);
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 palette(midlight), stop:0.10 palette(alternate-base), stop:1 palette(alternate-base));
     color: palette(window-text);
-    border: 1px solid palette(mid);
+    border: 0;
     border-bottom: 1px solid palette(midlight);
-    border-top-left-radius: 5px;
-    border-top-right-radius: 5px;
-    padding: 4px 11px 6px;
-    margin-right: 4px;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    padding: 5px 17px 6px 12px;
+    margin-right: -5px;
     min-width: 110px;
     max-width: 220px;
     min-height: 20px;
 }
-QTabBar#folderTabBar::tab:hover:!selected { background: palette(alternate-base); }
+QTabBar#folderTabBar::tab:last { margin-right: 0; }
+QTabBar#folderTabBar::tab:hover:!selected { background: palette(midlight); }
 QTabBar#folderTabBar::tab:selected {
     background: palette(base);
     border-bottom: 2px solid palette(highlight);
@@ -154,6 +156,12 @@ QAbstractScrollArea::corner { background: palette(alternate-base); border: 0; }
 
 
 DARK_STYLE = """
+QTabBar#folderTabBar::tab {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 palette(midlight), stop:0.10 palette(base), stop:1 palette(base));
+}
+QTabBar#folderTabBar::tab:selected { background: palette(alternate-base); }
+QTabBar#folderTabBar::tab:hover:!selected { background: palette(alternate-base); }
 QGroupBox::title { color: #b6f53c; }
 QLineEdit:focus { border: 1px solid #ffad66; }
 QToolButton:pressed { background: #594078; }

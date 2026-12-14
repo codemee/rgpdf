@@ -161,7 +161,7 @@ def test_flat_tab_close_button_targets_reordered_folder(qtbot, tmp_path):
 
 
 @pytest.mark.parametrize('theme', ['light', 'dark'])
-def test_inactive_tab_does_not_cover_content_border(qapp, qtbot, tmp_path, theme):
+def test_tabs_overlap_and_keep_the_content_divider(qapp, qtbot, tmp_path, theme):
     apply_application_theme(qapp, theme)
     window = _window(qtbot, tmp_path)
     for name in ('first', 'second', 'third'):
@@ -169,6 +169,7 @@ def test_inactive_tab_does_not_cover_content_border(qapp, qtbot, tmp_path, theme
         folder.mkdir()
         window.open_folder(folder)
     window.tabs.setCurrentIndex(0)
+    qtbot.mouseMove(window.current_tab)
     qtbot.wait(20)
     bar = window.tabs.tabBar()
     pixmap = QPixmap(bar.size())
@@ -179,9 +180,12 @@ def test_inactive_tab_does_not_cover_content_border(qapp, qtbot, tmp_path, theme
         rect = bar.tabRect(index)
         role = QPalette.ColorRole.Highlight if index == 0 else QPalette.ColorRole.Midlight
         assert image.pixelColor(rect.center().x(), rect.bottom()) == bar.palette().color(role)
-        outline = bar.palette().color(QPalette.ColorRole.Mid)
-        assert image.pixelColor(rect.center().x(), rect.top()) == outline
-        assert image.pixelColor(rect.left(), rect.center().y()) == outline
+    first = bar.tabRect(0)
+    second = bar.tabRect(1)
+    active_fill = image.pixelColor(first.center().x(), first.top() + 4)
+    inactive_fill = image.pixelColor(second.center().x(), second.top() + 4)
+    assert active_fill.lightness() > inactive_fill.lightness()
+    assert image.pixelColor(first.right() + 2, first.bottom()) == bar.palette().color(QPalette.ColorRole.Highlight)
 
 
 def test_preliminary_text_has_no_pages_and_keeps_paragraph_context(tmp_path):
