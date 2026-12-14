@@ -115,6 +115,14 @@ class Bridge(QObject):
     def indexed(self, data, layout_ms, runs_ms):
         self.view.indexed(data, layout_ms, runs_ms)
 
+    @Slot(int, str)
+    def partial(self, revision, data):
+        self.view.partial(revision, data)
+
+    @Slot(int, int, str)
+    def partialRendered(self, revision, request, image):
+        self.view.partial_rendered(revision, request, image)
+
     @Slot(int, str, float)
     def rendered(self, page, image, elapsed_ms):
         self.view.rendered(page, image, elapsed_ms)
@@ -122,6 +130,7 @@ class Bridge(QObject):
     @Slot(str)
     def failed(self, message):
         self.view.stop_text_search()
+        self.view.clear_partial()
         self.view.finish_page()
         self.view.status.setText(message)
 
@@ -141,6 +150,12 @@ class Preview(QWidget):
         self.text_search = None
         self.early_timing = ""
         self.early_query = None
+        self.partial_document = None
+        self.partial_match = None
+        self.partial_revision = 0
+        self.partial_request = 0
+        self.partial_visible = False
+        self.partial_timing = ""
         self.text_found.connect(self.show_text_results)
         self.setWindowTitle("rgPDF · DOCX 直接搜尋實驗")
         self.resize(1150, 850)
@@ -207,6 +222,7 @@ class Preview(QWidget):
 
     def open_path(self, path):
         self.stop_text_search()
+        self.clear_partial()
         self.early_timing = ""
         self.assets.source = path.resolve()
         self.open_started = perf_counter()
@@ -241,10 +257,11 @@ class Preview(QWidget):
         path = self.assets.source
         self.status.setText(f"正在讀取文字與排版 {path.name}…")
         try:
-            compile_pattern(options)
+            compiled = compile_pattern(options)
         except SearchInputError as error:
             self.status.setText(str(error))
             return
+        self.search_partial(compiled, options.regex_timeout_seconds)
         request = self.text_search = Event()
         deliver = self.text_found
 
@@ -275,6 +292,8 @@ class Preview(QWidget):
 
     def indexed(self, data, layout_ms, runs_ms):
         self.stop_text_search()
+        preview_timing = self.partial_timing
+        self.clear_partial()
         self.results.clear()
         start = perf_counter()
         self.document = extract_pages(json.loads(data))
@@ -283,6 +302,8 @@ class Preview(QWidget):
         self.timing = f"開啟 {total_ms:.0f} ms（排版 {layout_ms:.0f} · 索引 {runs_ms:.0f} ms）"
         if self.early_timing and self.early_query == (self.pattern.text(), self.regex.isChecked()):
             self.timing = f"{self.early_timing} · {self.timing}"
+        if preview_timing:
+            self.timing = f"{preview_timing} · {self.timing}"
         self.finish_page()
         self.status.setText(f"{self.assets.source.name} · {self.timing}")
         if self.pattern.text():
@@ -296,6 +317,7 @@ class Preview(QWidget):
         start = perf_counter()
         options = SearchOptions(self.assets.source.parent, self.pattern.text(), use_regex=self.regex.isChecked())
         if self.document is None:
+            self.clear_partial(keep_index=True)
             self.start_text_search(options)
             return
         if self.busy:
@@ -318,6 +340,59 @@ class Preview(QWidget):
             self.results.setCurrentRow(0)
         elif self.document.page_count:
             self.show_page(self.page)
+
+    def clear_partial(self, *, keep_index=False):
+        self.partial_request += 1
+        if not keep_index:
+            self.partial_document = None
+        self.partial_match = None
+        self.partial_timing = ""
+        if self.partial_visible:
+            self.canvas.clear()
+            self.page_label.clear()
+            self.partial_visible = False
+
+    def partial(self, revision, data):
+        if not self.busy or self.document is not None:
+            return
+        self.partial_revision = revision
+        self.partial_document = extract_pages(json.loads(data))
+        if self.partial_visible or not self.pattern.text():
+            return
+        options = SearchOptions(self.assets.source.parent, self.pattern.text(), use_regex=self.regex.isChecked())
+        try:
+            self.search_partial(compile_pattern(options), options.regex_timeout_seconds)
+        except SearchInputError:
+            pass
+
+    def search_partial(self, compiled, timeout):
+        if self.partial_document is None:
+            return
+        try:
+            matches = find_matches(self.partial_document, compiled, timeout)
+        except SearchTimedOut:
+            return
+        if matches:
+            self.partial_match = matches[0]
+            self.partial_request += 1
+            self.engine.runJavaScript(
+                f"window.renderDocxPage({self.partial_match.start_page}, {PAGE_DPR}, "
+                f"{self.partial_revision}, {self.partial_request})"
+            )
+
+    def partial_rendered(self, revision, request, encoded):
+        if (self.document is not None or revision != self.partial_revision
+                or request != self.partial_request or self.partial_match is None):
+            return
+        image = QPixmap()
+        if image.loadFromData(base64.b64decode(encoded), "PNG"):
+            image.setDevicePixelRatio(PAGE_DPR)
+            page = self.partial_match.start_page
+            self.paint_image(image, self.partial_match, page)
+            self.partial_visible = True
+            elapsed = (perf_counter() - self.open_started) * 1000
+            self.partial_timing = f"暫定預覽 {elapsed:.0f} ms"
+            self.page_label.setText(f"暫定第 {page + 1} 頁 · 排版中")
 
     def select_match(self, row):
         if 0 <= row < len(self.matches):
@@ -349,13 +424,17 @@ class Preview(QWidget):
         self.finish_page()
 
     def paint_page(self):
-        pixmap = self.image.copy()
         row = self.results.currentRow()
+        match = self.matches[row] if 0 <= row < len(self.matches) else None
+        self.paint_image(self.image, match, self.page)
+
+    def paint_image(self, image, match, page):
+        pixmap = image.copy()
         first = None
-        if 0 <= row < len(self.matches):
+        if match is not None:
             with QPainter(pixmap) as painter:
-                for highlight in self.matches[row].highlights:
-                    if highlight.page_index == self.page:
+                for highlight in match.highlights:
+                    if highlight.page_index == page:
                         for x0, y0, x1, y1 in highlight.rectangles:
                             if first is None:
                                 first = (int(x0), int(y0))
@@ -381,7 +460,8 @@ class Preview(QWidget):
         self.results.setEnabled(laying_out or not self.busy)
         self.previous.setEnabled(not self.busy and self.page > 0)
         self.following.setEnabled(not self.busy and self.page + 1 < count)
-        self.page_label.setText(f"{self.page + 1} / {count}" if count else "")
+        if not self.partial_visible:
+            self.page_label.setText(f"{self.page + 1} / {count}" if count else "")
 
 
 def register_scheme():

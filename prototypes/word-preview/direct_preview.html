@@ -4,50 +4,91 @@
 <script type="module">
 import { DocxDocument } from './dist/docx.mjs';
 
-let doc, bridge;
+let doc, bridge, revision = 0;
 new QWebChannel(qt.webChannelTransport, channel => {
   bridge = channel.objects.preview;
   bridge.ready();
 });
 
+async function pageRuns(document, count) {
+  const pages = [];
+  for (let index = 0; index < count; index++) {
+    const { widthPt } = document.pageSize(index);
+    const runs = await document.collectPageRuns(index, { width: widthPt * 96 / 72 });
+    pages.push(runs.filter(run => run.text).map(run => ({
+      text: run.text,
+      bounds: run.highlightBounds ?? { y: run.y, height: run.h },
+      x: run.x,
+      width: run.w,
+      story: run.source?.story ?? '',
+      paragraph: run.paragraphId ?? run.source?.path ?? null,
+      clusters: (run.clusterBoxes ?? []).map(c => [c.start, c.end, c.x, c.width]),
+    })));
+  }
+  return pages;
+}
+
 window.openDocx = async () => {
+  let collecting = false;
+  let pending = false;
+  const publish = async () => {
+    if (!doc || doc.layoutComplete || collecting) return;
+    collecting = true;
+    try {
+      do {
+        pending = false;
+        const version = revision;
+        const pages = await pageRuns(doc, doc.pageCount);
+        if (version === revision && !doc.layoutComplete) {
+          bridge.partial(version, JSON.stringify(pages));
+        }
+      } while (pending && !doc.layoutComplete);
+    } catch (error) {
+      console.warn('Partial page text unavailable:', error);
+    } finally {
+      collecting = false;
+    }
+  };
   try {
     doc?.destroy();
     doc = null;
     const response = await fetch('./input.docx');
     const start = performance.now();
-    doc = await DocxDocument.load(await response.arrayBuffer());
+    doc = await DocxDocument.load(await response.arrayBuffer(), {
+      progressiveLayout: true,
+      onLayoutPartial: () => {
+        revision++;
+        pending = true;
+        void publish();
+      },
+      onLayoutComplete: () => revision++,
+    });
+    revision++;
+    void publish();
     await doc.waitUntilLayoutComplete();
     const layout = performance.now() - start;
-    const pages = [];
-    for (let index = 0; index < doc.pageCount; index++) {
-      const { widthPt } = doc.pageSize(index);
-      const runs = await doc.collectPageRuns(index, { width: widthPt * 96 / 72 });
-      pages.push(runs.filter(run => run.text).map(run => ({
-        text: run.text,
-        bounds: run.highlightBounds ?? { y: run.y, height: run.h },
-        x: run.x,
-        width: run.w,
-        story: run.source?.story ?? '',
-        paragraph: run.paragraphId ?? run.source?.path ?? null,
-        clusters: (run.clusterBoxes ?? []).map(c => [c.start, c.end, c.x, c.width]),
-      })));
-    }
+    const pages = await pageRuns(doc, doc.pageCount);
     bridge.indexed(JSON.stringify(pages), layout, performance.now() - start - layout);
   } catch (error) {
     bridge.failed(String(error));
   }
 };
 
-window.renderDocxPage = async (index, dpr) => {
+window.renderDocxPage = async (index, dpr, version, request) => {
   try {
+    if (version !== undefined && (version !== revision || doc.layoutComplete)) return;
     const start = performance.now();
     const canvas = document.createElement('canvas');
     const { widthPt } = doc.pageSize(index);
     await doc.renderPage(canvas, index, { width: widthPt * 96 / 72, dpr });
-    bridge.rendered(index, canvas.toDataURL('image/png').split(',')[1], performance.now() - start);
+    if (version === undefined) {
+      bridge.rendered(index, canvas.toDataURL('image/png').split(',')[1], performance.now() - start);
+    } else if (version === revision && !doc.layoutComplete) {
+      bridge.partialRendered(version, request, canvas.toDataURL('image/png').split(',')[1]);
+    }
   } catch (error) {
-    bridge.failed(String(error));
+    if (version === undefined) bridge.failed(String(error));
+    else console.warn('Partial page image unavailable:', error);
   }
 };
 </script>
