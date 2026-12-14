@@ -40,6 +40,7 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]  # tests import the maintainer scripts; plain `pytest` does not add the repo root
 addopts = "-q"
 
 [tool.uv.build-backend]
