@@ -6,6 +6,8 @@ All notable changes are documented here. Immutable releases use `vX.Y.Z`; the mo
 
 ## Unreleased
 
+- Give every folder tab a visible outline and rounded top corners. The active tab keeps its accent underline.
+
 - Record the exact DOCX renderer archive and asset hashes, and check the snapshot before bundling. Maintainers can reproduce or stage a renderer update without adding Node.js to the app.
 
 - Split Word processing from built-in PDF conversion quality in Settings. Each control has its own icons, and Fast is labeled lower resolution. Existing fast preferences carry over.

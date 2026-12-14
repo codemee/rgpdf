@@ -179,6 +179,9 @@ def test_inactive_tab_does_not_cover_content_border(qapp, qtbot, tmp_path, theme
         rect = bar.tabRect(index)
         role = QPalette.ColorRole.Highlight if index == 0 else QPalette.ColorRole.Midlight
         assert image.pixelColor(rect.center().x(), rect.bottom()) == bar.palette().color(role)
+        outline = bar.palette().color(QPalette.ColorRole.Mid)
+        assert image.pixelColor(rect.center().x(), rect.top()) == outline
+        assert image.pixelColor(rect.left(), rect.center().y()) == outline
 
 
 def test_preliminary_text_has_no_pages_and_keeps_paragraph_context(tmp_path):

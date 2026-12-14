@@ -31,13 +31,14 @@ QFrame#folderTabs {
 }
 QTabBar#folderTabBar { background: palette(window); qproperty-drawBase: 0; }
 QTabBar#folderTabBar::tab {
-    background: transparent;
+    background: palette(window);
     color: palette(window-text);
-    border: 0;
+    border: 1px solid palette(mid);
     border-bottom: 1px solid palette(midlight);
-    padding: 5px 12px;
-    padding-bottom: 6px;
-    margin-top: 0;
+    border-top-left-radius: 5px;
+    border-top-right-radius: 5px;
+    padding: 4px 11px 6px;
+    margin-right: 4px;
     min-width: 110px;
     max-width: 220px;
     min-height: 20px;
@@ -47,8 +48,6 @@ QTabBar#folderTabBar::tab:selected {
     background: palette(base);
     border-bottom: 2px solid palette(highlight);
     padding-bottom: 5px;
-    border-top-left-radius: 4px;
-    border-top-right-radius: 4px;
 }
 QToolBar#settingsToolbar {
     background: palette(window);
