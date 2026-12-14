@@ -8,9 +8,10 @@ import mimetypes
 import os
 import sys
 from pathlib import Path
+from threading import Event
 from time import perf_counter
 
-from PySide6.QtCore import QByteArray, QFile, QIODevice, QObject, QRectF, Qt, QUrl, Slot
+from PySide6.QtCore import QByteArray, QFile, QIODevice, QObject, QRectF, QThreadPool, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import (
@@ -25,6 +26,8 @@ from PySide6.QtWidgets import (
 from rgpdf.models import CharacterRef, ExtractedDocument, SearchOptions
 from rgpdf.ooxml_worker import ASSET_DIR
 from rgpdf.search import SearchInputError, SearchTimedOut, compile_pattern, find_matches
+from rgpdf.word_conversion import ConversionCancelled
+from rgpdf.word_text import preliminary_document
 
 
 SCHEME = b"rgpdf-docx"
@@ -118,11 +121,14 @@ class Bridge(QObject):
 
     @Slot(str)
     def failed(self, message):
+        self.view.stop_text_search()
         self.view.finish_page()
         self.view.status.setText(message)
 
 
 class Preview(QWidget):
+    text_found = Signal(object, object, object)
+
     def __init__(self, initial_path=None, pattern=""):
         super().__init__()
         self.initial_path = initial_path
@@ -132,6 +138,10 @@ class Preview(QWidget):
         self.image_page = None
         self.image = QPixmap()
         self.busy = False
+        self.text_search = None
+        self.early_timing = ""
+        self.early_query = None
+        self.text_found.connect(self.show_text_results)
         self.setWindowTitle("rgPDF · DOCX 直接搜尋實驗")
         self.resize(1150, 850)
         self.open_button = QPushButton("開啟 DOCX")
@@ -196,6 +206,8 @@ class Preview(QWidget):
             self.open_path(Path(path))
 
     def open_path(self, path):
+        self.stop_text_search()
+        self.early_timing = ""
         self.assets.source = path.resolve()
         self.open_started = perf_counter()
         self.document = None
@@ -209,14 +221,68 @@ class Preview(QWidget):
         self.busy = True
         self.controls()
         self.status.setText(f"正在排版 {path.name}…")
+        if self.pattern.text():
+            self.search()
         self.engine.runJavaScript("window.openDocx()")
 
+    def closeEvent(self, event):
+        self.stop_text_search()
+        super().closeEvent(event)
+
+    def stop_text_search(self):
+        if self.text_search is not None:
+            self.text_search.set()
+            self.text_search = None
+
+    def start_text_search(self, options):
+        self.stop_text_search()
+        self.early_timing = ""
+        self.results.clear()
+        path = self.assets.source
+        self.status.setText(f"正在讀取文字與排版 {path.name}…")
+        try:
+            compile_pattern(options)
+        except SearchInputError as error:
+            self.status.setText(str(error))
+            return
+        request = self.text_search = Event()
+        deliver = self.text_found
+
+        def read_text():
+            try:
+                document = preliminary_document(path, options, request)
+            except ConversionCancelled:
+                return
+            if not request.is_set():
+                deliver.emit(request, options, document)
+
+        QThreadPool.globalInstance().start(read_text)
+
+    @Slot(object, object, object)
+    def show_text_results(self, request, options, document):
+        if request is not self.text_search:
+            return
+        early_ms = (perf_counter() - self.open_started) * 1000
+        self.results.clear()
+        if document.matches:
+            self.early_query = (options.pattern, options.use_regex)
+            self.early_timing = f"首批文字命中 {early_ms:.0f} ms"
+            for match in document.matches:
+                self.results.addItem(f"初步  {match.context}")
+            self.status.setText(f"{len(document.matches)} 筆初步文字命中 · {self.early_timing} · 正在排版…")
+        else:
+            self.status.setText("正在排版，等待確認搜尋結果…")
+
     def indexed(self, data, layout_ms, runs_ms):
+        self.stop_text_search()
+        self.results.clear()
         start = perf_counter()
         self.document = extract_pages(json.loads(data))
         runs_ms += (perf_counter() - start) * 1000
         total_ms = (perf_counter() - self.open_started) * 1000
         self.timing = f"開啟 {total_ms:.0f} ms（排版 {layout_ms:.0f} · 索引 {runs_ms:.0f} ms）"
+        if self.early_timing and self.early_query == (self.pattern.text(), self.regex.isChecked()):
+            self.timing = f"{self.early_timing} · {self.timing}"
         self.finish_page()
         self.status.setText(f"{self.assets.source.name} · {self.timing}")
         if self.pattern.text():
@@ -225,10 +291,15 @@ class Preview(QWidget):
             self.show_page(0)
 
     def search(self):
-        if self.busy or self.document is None:
+        if not self.busy and self.document is None:
             return
         start = perf_counter()
         options = SearchOptions(self.assets.source.parent, self.pattern.text(), use_regex=self.regex.isChecked())
+        if self.document is None:
+            self.start_text_search(options)
+            return
+        if self.busy:
+            return
         try:
             matches = find_matches(self.document, compile_pattern(options), options.regex_timeout_seconds)
         except (SearchInputError, SearchTimedOut) as error:
@@ -305,8 +376,9 @@ class Preview(QWidget):
         if self.busy:
             self.open_button.setEnabled(False)
         count = self.document.page_count if self.document else 0
-        self.search_button.setEnabled(not self.busy and count > 0)
-        self.results.setEnabled(not self.busy)
+        laying_out = self.busy and self.document is None
+        self.search_button.setEnabled(laying_out or (not self.busy and count > 0))
+        self.results.setEnabled(laying_out or not self.busy)
         self.previous.setEnabled(not self.busy and self.page > 0)
         self.following.setEnabled(not self.busy and self.page + 1 < count)
         self.page_label.setText(f"{self.page + 1} / {count}" if count else "")

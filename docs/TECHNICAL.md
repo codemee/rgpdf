@@ -47,6 +47,8 @@ Each tab excludes its own concurrent search/export, while different tabs run con
 
 Run `uv run python prototypes/word-preview/direct_preview.py` from the repository root. The standalone Qt window opens one DOCX, searches its laid-out text with the same Python regex engine as rgPDF, and draws only the selected page with highlights. It displays timings for opening, indexing, searching, and rendering. Its page numbers come from the bundled DOCX renderer, and its experimental line boundaries may differ from the PDF search results.
 
+While layout runs, a search can show preliminary matches from the DOCX text. The laid-out results replace them once page numbers and highlight positions are available. The two match counts may differ because the layout engine determines visible text and reading order.
+
 ## Built-in Word renderer
 
 An optional converter (`pip install "rgpdf[builtin-word]"`) turns `.docx` into a searchable PDF without Microsoft Word or LibreOffice, so search, preview, and highlights reuse the normal PDF pipeline unchanged. It is a third entry in `word_conversion.available_converters()`, next to `microsoft-word` and `libreoffice`.
