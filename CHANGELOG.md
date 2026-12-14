@@ -4,6 +4,10 @@
 
 All notable changes are documented here. Immutable releases use `vX.Y.Z`; the moving `latest` tag points to the newest published release.
 
+## Unreleased
+
+- Search DOCX directly in the main window through the system WebView. Show a highlighted page as soon as a match is available, then confirm the results after layout completes. Direct search does not create a PDF cache. Legacy Word files, PDF export, and conversion fallback retain the existing conversion path.
+
 ## 0.1.19 — 2026-12-13
 
 - Optional built-in Word converter: `.docx` can be searched and previewed without Microsoft Word or LibreOffice (install the `builtin-word` extra). A new Word converter button in the Settings panel cycles Auto, Word/LibreOffice only, Built-in, and Built-in (fast); each keeps its own cache.

@@ -5,6 +5,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from rgpdf.direct_docx import NativeDocument
 
 
 RectTuple = tuple[float, float, float, float]
@@ -47,6 +51,7 @@ class DocumentMatch:
     relative_path: Path
     matches: tuple[TextMatch, ...]
     preview_path: Path | None = None
+    native: NativeDocument | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QListWidget, QPushButton, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
 
-from direct_docx_index import extract_pages
+from rgpdf.direct_docx_text import extract_pages
 from rgpdf.models import SearchOptions
 from rgpdf.search import SearchInputError, SearchTimedOut, compile_pattern, find_matches
 from rgpdf.word_conversion import ConversionCancelled
@@ -221,7 +221,7 @@ class Preview(QWidget):
         else:
             self.status.setText("正在排版，等待確認搜尋結果…")
 
-    def indexed(self, data, layout_ms, runs_ms):
+    def indexed(self, data, layout_ms, runs_ms, _sizes):
         self.stop_text_search()
         preview_timing = self.partial_timing
         self.clear_partial()
@@ -339,7 +339,7 @@ class Preview(QWidget):
         self.controls()
         self.send("render", page, PAGE_DPR)
 
-    def rendered(self, page, image, elapsed_ms):
+    def rendered(self, page, image, elapsed_ms, _runs):
         self.image = QPixmap()
         if self.image.loadFromData(base64.b64decode(image), "PNG"):
             self.image.setDevicePixelRatio(PAGE_DPR)

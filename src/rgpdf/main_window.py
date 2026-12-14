@@ -515,7 +515,8 @@ class MainWindow(QMainWindow):
             return
         for tab in self._pages:
             tab.preview.clear()
-            tab.documents = [doc for doc in tab.documents if doc.path.suffix.casefold() == '.pdf']
+            tab.documents = [doc for doc in tab.documents
+                             if doc.path.suffix.casefold() == '.pdf' or getattr(doc, 'native', None)]
             tab._document_indexes = {doc.path: i for i, doc in enumerate(tab.documents)}
             tab._populate_files()
         result = clear_word_cache()

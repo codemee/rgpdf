@@ -1,18 +1,14 @@
 <!doctype html>
 <meta charset="utf-8">
-<script src="qwebchannel.js"></script>
+<!--modulepreload-->
 <script type="module">
 import { DocxDocument } from './dist/docx.mjs';
 
 let doc, bridge, revision = 0;
-new QWebChannel(qt.webChannelTransport, channel => {
-  bridge = channel.objects.preview;
-  bridge.ready();
-});
 
-async function pageRuns(document, count) {
+async function pageRuns(document, count, start = 0) {
   const pages = [];
-  for (let index = 0; index < count; index++) {
+  for (let index = start; index < start + count; index++) {
     const { widthPt } = document.pageSize(index);
     const runs = await document.collectPageRuns(index, { width: widthPt * 96 / 72 });
     pages.push(runs.filter(run => run.text).map(run => ({
@@ -33,16 +29,17 @@ window.openDocx = async () => {
   let pending = false;
   const publish = async () => {
     if (!doc || doc.layoutComplete || collecting) return;
+    const document = doc;
     collecting = true;
     try {
       do {
         pending = false;
         const version = revision;
-        const pages = await pageRuns(doc, doc.pageCount);
-        if (version === revision && !doc.layoutComplete) {
+        const pages = await pageRuns(document, document.pageCount);
+        if (document === doc && version === revision && !document.layoutComplete) {
           bridge.partial(version, JSON.stringify(pages));
         }
-      } while (pending && !doc.layoutComplete);
+      } while (document === doc && pending && !document.layoutComplete);
     } catch (error) {
       console.warn('Partial page text unavailable:', error);
     } finally {
@@ -68,27 +65,38 @@ window.openDocx = async () => {
     await doc.waitUntilLayoutComplete();
     const layout = performance.now() - start;
     const pages = await pageRuns(doc, doc.pageCount);
-    bridge.indexed(JSON.stringify(pages), layout, performance.now() - start - layout);
+    const sizes = Array.from({length: doc.pageCount}, (_, index) => {
+      const {widthPt, heightPt} = doc.pageSize(index);
+      return [widthPt * 96 / 72, heightPt * 96 / 72];
+    });
+    bridge.indexed(JSON.stringify(pages), layout, performance.now() - start - layout, sizes);
   } catch (error) {
     bridge.failed(String(error));
   }
 };
 
-window.renderDocxPage = async (index, dpr, version, request) => {
+window.renderDocxPage = async (index, dpr, version, request, withText = false) => {
   try {
-    if (version !== undefined && (version !== revision || doc.layoutComplete)) return;
+    if (version != null && (version !== revision || doc.layoutComplete)) return;
     const start = performance.now();
     const canvas = document.createElement('canvas');
     const { widthPt } = doc.pageSize(index);
     await doc.renderPage(canvas, index, { width: widthPt * 96 / 72, dpr });
-    if (version === undefined) {
-      bridge.rendered(index, canvas.toDataURL('image/png').split(',')[1], performance.now() - start);
+    if (version == null) {
+      const runs = withText ? JSON.stringify(await pageRuns(doc, 1, index)) : "";
+      bridge.rendered(index, canvas.toDataURL('image/png').split(',')[1], performance.now() - start, runs);
     } else if (version === revision && !doc.layoutComplete) {
       bridge.partialRendered(version, request, canvas.toDataURL('image/png').split(',')[1]);
     }
   } catch (error) {
-    if (version === undefined) bridge.failed(String(error));
+    if (version == null) bridge.failed(String(error));
     else console.warn('Partial page image unavailable:', error);
   }
 };
+function ready() {
+  bridge = window.pywebview.api;
+  bridge.ready();
+}
+if (window.pywebview?.api) ready();
+else window.addEventListener('pywebviewready', ready, {once: true});
 </script>

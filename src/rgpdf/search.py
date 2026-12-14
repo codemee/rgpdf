@@ -224,6 +224,8 @@ def find_matches(
     compiled: regex.Pattern[str],
     timeout_seconds: float,
     match_found: Callable[[TextMatch], None] | None = None,
+    *,
+    first_only: bool = False,
 ) -> tuple[TextMatch, ...]:
     matches: list[TextMatch] = []
     try:
@@ -248,6 +250,8 @@ def find_matches(
             matches.append(text_match)
             if match_found:
                 match_found(text_match)
+            if first_only:
+                break
     except TimeoutError as exc:
         raise SearchTimedOut("Regular expression timed out for this document.") from exc
     return tuple(matches)
@@ -329,6 +333,7 @@ class _PreparedDocument:
     preview_path: Path | None = None
     error: Exception | None = None
     skipped: bool = False
+    result: DocumentMatch | None = None
 
 
 class _PipelineCancellation:
@@ -343,7 +348,7 @@ class _PipelineCancellation:
 
 
 @contextmanager
-def _service_documents(paths, cancel_event, options, service, screening, candidate_found, preliminary):
+def _service_documents(paths, cancel_event, options, service, screening, candidate_found, preliminary, direct_search):
     """Submit all candidates without making discovery or ready PDFs wait."""
     from rgpdf.word_text import preliminary_document
 
@@ -352,6 +357,12 @@ def _service_documents(paths, cancel_event, options, service, screening, candida
     lock = Lock()
     pending = set()
     finished_scanning = False
+    native_jobs = Queue()
+    finished_native = direct_search is None
+
+    def finish_if_idle():
+        if finished_scanning and finished_native and not pending:
+            ready.put(None)
 
     def complete(ticket, path):
         try:
@@ -362,8 +373,37 @@ def _service_documents(paths, cancel_event, options, service, screening, candida
             ticket.release()
             with lock:
                 pending.discard(ticket)
-                if finished_scanning and not pending:
-                    ready.put(None)
+                finish_if_idle()
+
+    def submit_conversion(path):
+        ticket = service.submit(path)
+        with lock:
+            pending.add(ticket)
+        ticket.future.add_done_callback(lambda _, t=ticket, p=path: complete(t, p))
+
+    def search_direct():
+        nonlocal finished_native
+        try:
+            while not cancellation.is_set():
+                path = native_jobs.get()
+                if path is None or cancellation.is_set():
+                    break
+                try:
+                    result = direct_search(path, cancellation)
+                    ready.put(_PreparedDocument(path, result=result))
+                except ConversionCancelled:
+                    break
+                except (WordConversionError, ValueError, OSError):
+                    try:
+                        submit_conversion(path)
+                    except Exception as exc:
+                        ready.put(_PreparedDocument(path, error=exc))
+                except Exception as exc:
+                    ready.put(_PreparedDocument(path, error=exc))
+        finally:
+            with lock:
+                finished_native = True
+                finish_if_idle()
 
     def screen():
         nonlocal finished_scanning
@@ -378,7 +418,8 @@ def _service_documents(paths, cancel_event, options, service, screening, candida
                     if path.suffix.casefold() == ".pdf":
                         ready.put(_PreparedDocument(path, path))
                         continue
-                    cached = cached_word_pdf(path)
+                    direct = direct_search is not None and path.suffix.casefold() == ".docx"
+                    cached = None if direct else cached_word_pdf(path)
                     if cached is not None:
                         ready.put(_PreparedDocument(path, cached))
                     elif word_may_match(path, options, cancellation):
@@ -387,10 +428,10 @@ def _service_documents(paths, cancel_event, options, service, screening, candida
                             candidate_found(path, count)
                         if preliminary:
                             preliminary(preliminary_document(path, options, cancellation))
-                        ticket = service.submit(path)
-                        with lock:
-                            pending.add(ticket)
-                        ticket.future.add_done_callback(lambda _, t=ticket, p=path: complete(t, p))
+                        if direct:
+                            native_jobs.put(path)
+                            continue
+                        submit_conversion(path)
                     else:
                         ready.put(_PreparedDocument(path, skipped=True))
                 except ConversionCancelled:
@@ -400,10 +441,14 @@ def _service_documents(paths, cancel_event, options, service, screening, candida
         finally:
             with lock:
                 finished_scanning = True
-                if not pending:
-                    ready.put(None)
+                finish_if_idle()
+            native_jobs.put(None)
 
     producer = Thread(target=screen, name="rgpdf-word-screening")
+    native_thread = None
+    if direct_search is not None:
+        native_thread = Thread(target=search_direct, name="rgpdf-docx-search")
+        native_thread.start()
     producer.start()
 
     def receive():
@@ -421,6 +466,8 @@ def _service_documents(paths, cancel_event, options, service, screening, candida
     finally:
         cancellation.stopped.set()
         producer.join()
+        if native_thread is not None:
+            native_thread.join()
         with lock:
             remaining = list(pending)
         for ticket in remaining:
@@ -439,10 +486,11 @@ def _prepared_documents(
     candidate_found: Callable[[Path, int], None] | None = None,
     conversion_service=None,
     preliminary=None,
+    direct_search=None,
 ) -> Iterator[Iterator[_PreparedDocument]]:
     if conversion_service is not None:
         with _service_documents(paths, cancel_event, options, conversion_service,
-                                screening, candidate_found, preliminary) as prepared:
+                                screening, candidate_found, preliminary, direct_search) as prepared:
             yield prepared
         return
     # Separate screening, conversion, and PDF consumption. Neither producer waits
@@ -571,6 +619,8 @@ def search_folder(
     conversion_service=None,
     preliminary=None,
     document_resolved=None,
+    direct_renderer=None,
+    direct_preview=None,
 ) -> SearchReport:
     if not options.root.is_dir():
         raise SearchInputError("The selected folder does not exist.")
@@ -586,12 +636,16 @@ def search_folder(
 
     from rgpdf.pdf_search_process import PdfSearchProcess
 
+    def search_native(path, cancellation):
+        return direct_renderer.search(path, options, compiled, cancellation, direct_preview)
+
     process_context = PdfSearchProcess(options, cancel_event,
                                        password_requested=password_requested,
                                        password_accepted=password_accepted) if isolate_pdf_search else nullcontext()
     with process_context as pdf_process, _prepared_documents(
         documents, cancel_event, conversion_started, conversion_finished,
         options, prepare_word, screening, candidate_found, conversion_service, preliminary,
+        search_native if direct_renderer is not None else None,
     ) as prepared:
         for index, item in enumerate(prepared, start=1):
             path = item.path
@@ -613,7 +667,9 @@ def search_folder(
                         current, relative, preview, match
                     )
                 ) if match_found else None
-                if pdf_process is not None:
+                if item.result is not None:
+                    result = item.result
+                elif pdf_process is not None:
                     result = pdf_process.search(preview_path, path, callback)
                 else:
                     result = search_pdf(

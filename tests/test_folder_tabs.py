@@ -32,9 +32,10 @@ def _pdf(path, text='needle'):
         doc.save(path)
 
 
-def _window(qtbot, tmp_path):
+def _window(qtbot, tmp_path, *, converter_mode="auto"):
     settings = QSettings(str(tmp_path / 'session.ini'), QSettings.Format.IniFormat)
     settings.setValue('appearance/language', 'en')
+    settings.setValue('word/converter_mode', converter_mode)
     window = MainWindow(lambda _: None, settings)
     qtbot.addWidget(window)
     window.show()
@@ -321,7 +322,7 @@ def test_tabs_search_and_export_concurrently_with_waiting_preview(qtbot, tmp_pat
 
     monkeypatch.setattr(word_conversion, '_cache_root', lambda: tmp_path / 'cache')
     monkeypatch.setattr(word_conversion, 'available_converters', lambda: [('libreoffice', convert)])
-    window = _window(qtbot, tmp_path)
+    window = _window(qtbot, tmp_path, converter_mode="office")
     try:
         first = window.open_folder(folders[0])
         first.pattern_edit.setText('needle')
@@ -371,7 +372,7 @@ def test_pdf_confirmation_removes_false_hits_or_shows_failure(qtbot, tmp_path, m
     monkeypatch.setattr(word_conversion, '_cache_root', lambda: tmp_path / 'cache')
     monkeypatch.setattr(word_conversion, 'available_converters', lambda: [('libreoffice', convert)])
     monkeypatch.setattr(QMessageBox, 'warning', lambda *args: None)
-    window = _window(qtbot, tmp_path)
+    window = _window(qtbot, tmp_path, converter_mode="office")
     tab = window.open_folder(root)
     tab.search_scope = 'word'
     tab.pattern_edit.setText('needle')
@@ -404,7 +405,7 @@ def test_close_queued_tab_cancels_only_its_work(qtbot, tmp_path, monkeypatch):
 
     monkeypatch.setattr(word_conversion, '_cache_root', lambda: tmp_path / 'cache')
     monkeypatch.setattr(word_conversion, 'available_converters', lambda: [('libreoffice', convert)])
-    window = _window(qtbot, tmp_path)
+    window = _window(qtbot, tmp_path, converter_mode="office")
     try:
         first = window.open_folder(a)
         first.pattern_edit.setText('needle')

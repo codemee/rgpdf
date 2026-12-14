@@ -24,9 +24,9 @@ Windows 版以主工具列兼任標題列，標籤列整合在標題列左側、
 
 點選預覽頁面或其空白區域即可取得輸入焦點，以 ←／→ 或 Page Up／Page Down 翻到前後頁。搜尋標的、檔案、命中項目與預覽窗格會以外框強調目前焦點所在位置。翻頁後再次點選同一筆命中，也會返回該命中的起始頁；已在該頁時不重複載入。標籤列下方使用較淡的細分隔線。
 
-rgPDF 搜尋 PDF 已有的文字層，也能先顯示 DOCX 的初步文字命中。Word 的正式確認與頁面預覽需要 Microsoft Word（Windows）、LibreOffice、有效的 PDF 快取，或選用的[內建轉換](#word-轉換方式)。rgPDF 不會執行文件巨集、不執行 OCR，也不修改來源檔案。
+rgPDF 可搜尋 PDF 的文字層。啟用[內建 Word 元件](#word-轉換方式)後，也可直接搜尋 DOCX，不產生 PDF 快取。rgPDF 不會執行文件巨集、不執行 OCR，也不修改來源檔案。
 
-Word 搜尋會先直接讀取 DOCX 文字，立即顯示標為「待確認」的初步命中，再以 PDF 校正正式段落、筆數、頁碼及螢光標示；初步結果不提供頁碼。所有標籤的 Word 轉 PDF 共用一個依序處理的佇列，相同來源會合併轉檔，已有有效快取則直接使用。等待轉檔不會暫停其他檔案或標籤的搜尋。選到尚未就緒的結果時，預覽顯示等待／轉檔／確認動畫，PDF 完成後自動更新；確認沒有命中就移除初步結果。舊式 `.doc`、特殊內容或無法抽取的文件必要時等 PDF 確認。開啟資料夾不會自動搜尋或轉檔；取消某個標籤只取消該標籤的需求，不影響其他標籤共用的轉檔。
+DOCX 搜尋會先顯示不含頁碼的初步文字命中。命中頁面排好後即可預覽，顯示暫定頁碼與螢光標示。全檔排版完成後，會以正式結果取代初步命中。舊式 `.doc`、系統 WebView 不可用或無法直接排版的文件，可改走 PDF 轉換佇列。開啟資料夾不會自動搜尋或轉檔。
 
 「搜尋標的」窗格內的「完整單字」預設關閉，位於「區分大小寫」與 Regex 之間。啟用後，命中前後不能緊接 Unicode 單字字元（字母、數字、底線等）：例如 `cat` 可命中 `cat`、`cat-cat`，不會命中 `catalog`、`bobcat` 或 `cat_1`。純文字與 Regex 都適用，也可搭配區分大小寫；DOCX 初步結果與 PDF 正式結果使用相同設定。中文連續字元視為同一段單字字元，不進行自然語言斷詞。設定由各標籤獨立保存，搜尋期間停用切換。
 
@@ -60,7 +60,7 @@ F3／Alt+F3 切換目前標籤的下一個／上一個命中，並可跨文件�
 
 切換頁面或文件時立即顯示載入動畫、目的檔名與頁碼；同頁縮放或符合畫面時保留目前圖片，新圖完成後才替換，不以載入畫面覆蓋。整頁符合使用不含暫時捲軸的可用尺寸，略過相同渲染要求，進入全螢幕則等待布局穩定後再渲染。離開全螢幕會明確重新顯示預覽，反覆進出也能正常還原。兩種主題的捲軸均採用無箭頭、純色圓角滑塊的扁平樣式。
 
-手動清除 Word 快取會影響所有標籤並移除其 Word 結果，保留原生 PDF 結果；任一標籤工作或共用轉檔尚未完成時不能清除。
+手動清除 Word 快取會移除各標籤透過轉檔取得的結果，保留直接搜尋的 DOCX 和 PDF 結果；任一標籤工作或共用轉檔尚未完成時不能清除。
 
 「文件資料夾」下方的「主檔名篩選」可限制要搜尋的檔案，留空時不篩選。點擊輸入欄位左側的說明圖示，可查看語法說明與範例。此欄位比對不含最後一個副檔名的完整主檔名，不區分大小寫；支援 `*`（任意字串）、`?`（單一字元）、`[abc]`、`[0-9]` 與 `[!abc]`。例如 `ch0*` 會包含 `ch01.pdf`、`ch02.docx`，排除 `ch1.pdf`、`ch2.docx`；`ch01` 則只比對完全相同的主檔名。篩選會在讀取 PDF 或轉換 Word 前執行，並搭配檔案類型與子資料夾設定；此欄位會保存至下次啟動，不受文字搜尋的 Regex 與區分大小寫設定影響。
 
@@ -90,7 +90,7 @@ F3／Alt+F3 切換目前標籤的下一個／上一個命中，並可跨文件�
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/line_wrap.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/line_wrap.png" width="34" height="34" alt="Line wrap"></picture> | 忽略排版換行 | 接合相鄰行的中文文字、保留英文詞間空格與原座標標示；預設關閉。 |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/add_folder.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/add_folder.png" width="34" height="34" alt="Open folder tab"></picture> | 開啟資料夾標籤 |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/highlighter.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/highlighter.png" width="34" height="34" alt="顏色色塊"></picture> | 螢光筆顏色 | 色塊顯示目前顏色；點選後可選預設色或自訂顏色。 |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/cache.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/cache.png" width="34" height="34" alt="垃圾桶"></picture> | 清除 Word 快取 | 刪除共用快取與各標籤的 Word 結果，保留來源；任一工作或轉檔期間停用。 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/cache.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/cache.png" width="34" height="34" alt="垃圾桶"></picture> | 清除 Word 快取 | 刪除共用快取與轉檔結果，保留直接搜尋結果；任一工作或轉檔期間停用。 |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/export_pdf.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/export_pdf.png" width="34" height="34" alt="匯出 Word PDF"></picture> <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/export_pdf_disabled.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/export_pdf_disabled.png" width="34" height="34" alt="停用 Word PDF 匯出"></picture> | 將 Word 檔匯出為 PDF | Word 在左上、PDF 在右下交疊，箭頭從 Word 下緣向下，再轉直角向右指向 PDF；勾選檔案與輸出資料夾，沿用快取或轉檔後匯出。 |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/more.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/more.png" width="34" height="34" alt="設定面板"></picture> | 設定（…） | 展開檔案管理員整合、語言與配色工具；底部顯示目前版本。 |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/context_menu.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/context_menu.png" width="34" height="34" alt="檔案管理員整合"></picture> | 檔案管理員整合 | 切換檔案總管右鍵選單／Finder 快速動作；已註冊時顯示啟用底色。 |
@@ -120,16 +120,16 @@ F3／Alt+F3 切換目前標籤的下一個／上一個命中，並可跨文件�
 
 ### Word 轉換方式
 
-預設以 Microsoft Word 或 LibreOffice 把 Word 轉成 PDF。另可選用「內建轉換」：不需要安裝 Word 或 LibreOffice，直接把 `.docx` 轉成可搜尋的 PDF，搜尋、預覽與螢光標示都和一般 PDF 相同。內建轉換是近似還原，不支援舊式 `.doc`，分頁與複雜版面可能與 Word 不同；結果不佳時隨時可切回 Word。
+系統 WebView 與內建 Word 元件可用時，「自動」及兩種「內建」模式都會直接搜尋 `.docx`。若要以 Word 或 LibreOffice 的版面預覽，請選「僅 Word／LibreOffice」。直接預覽的分頁與複雜版面可能與 Word 不同。匯出 PDF 或需要退回轉檔時，仍會依模式選擇轉換器。
 
 設定面板（「…」）中的「Word 轉換方式」按鈕可循環切換：
 
 | 圖示 | 模式 | 說明 |
 | --- | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_auto.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_auto.png" width="34" height="34" alt="自動"></picture> | 自動（預設） | 優先使用 Word，其次 LibreOffice，兩者都沒有時才使用內建轉換 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_auto.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_auto.png" width="34" height="34" alt="自動"></picture> | 自動（預設） | 直接搜尋 DOCX；轉 PDF 時依序使用 Word、LibreOffice、內建轉換 |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/scope_word.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/scope_word.png" width="34" height="34" alt="Word"></picture> | 僅 Word／LibreOffice | 不使用內建轉換 |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_builtin.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_builtin.png" width="34" height="34" alt="內建"></picture> | 內建（完整品質） | 只用內建轉換；解析度較高，快取檔較大 |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_fast.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_fast.png" width="34" height="34" alt="快速"></picture> | 內建（快速） | 只用內建轉換；解析度較低、快取檔較小、轉換更快 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_builtin.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_builtin.png" width="34" height="34" alt="內建"></picture> | 內建（完整品質） | 直接搜尋 DOCX；轉 PDF 時使用內建完整品質 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_fast.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_fast.png" width="34" height="34" alt="快速"></picture> | 內建（快速） | 直接搜尋 DOCX；轉 PDF 時使用內建快速模式 |
 
 - 按鈕只在內建轉換可用時才會出現。需另外安裝選用元件：`uv tool install "rgpdf[builtin-word]"`（開發環境用 `uv sync --extra builtin-word`）。Windows 免安裝版與 macOS App 已內含，不必另外安裝（macOS 尚未驗證）。
 - Windows 上使用系統內建的 WebView2（Windows 11 已內建），不需下載瀏覽器；其他平台尚未驗證。
@@ -159,7 +159,7 @@ rgpdf "資料夾路徑" "另一個資料夾路徑"
 
 從 [最新 GitHub Release](https://github.com/codemee/rgpdf/releases/latest)下載有版本編號的 `rgpdf-*-windows-x86_64.zip` 與對應 `.sha256` 檔。核對 ZIP 的 SHA-256 後，完整解壓縮並執行 `rgPDF/rgpdf.exe`；請保留相鄰的 `_internal` 資料夾，搬移時一併搬移整個 `rgPDF` 資料夾。程式直接使用這些檔案，啟動時不再解壓縮，也不另建執行環境快取；既有設定與 Word 轉換快取的儲存方式不變。執行檔目前未簽章，因此 Windows SmartScreen 可能顯示未知發布者警告。
 
-免安裝版不需要 Python 或 uv。搜尋 PDF 不需其他軟體；搜尋 Word 則需要 Windows 上既有的 Microsoft Word 或 LibreOffice；兩者都沒有時，會改用內建轉換（需要系統的 WebView2 Runtime，Windows 11 已內建，多數 Windows 10 隨 Edge 安裝）。
+免安裝版不需要 Python 或 uv。直接搜尋 DOCX 使用系統的 WebView2 Runtime（Windows 11 已內建，多數 Windows 10 隨 Edge 安裝）。
 
 ### macOS App（Apple Silicon）
 

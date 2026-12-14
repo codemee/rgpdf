@@ -35,6 +35,7 @@ from rgpdf import __version__
 from rgpdf.export_dialog import WordExportDialog
 from rgpdf.i18n import translate
 from rgpdf.models import DocumentMatch, PreliminaryDocument, PreliminaryMatch, SearchOptions, SearchReport
+from rgpdf.direct_docx import DirectDocxRenderer, direct_docx_available
 from rgpdf.main_window_toolbar import SettingsToolBar
 from rgpdf.preview import PdfPreview
 from rgpdf.progress import SearchProgressBar
@@ -69,6 +70,8 @@ class FolderTab(QWidget):
         self._pdf_passwords = host._pdf_passwords
         self._password_dialog: QInputDialog | None = None
         self._closing = False
+        self._direct_renderer = DirectDocxRenderer()
+        self._direct_search = False
         self._search_progress_state: tuple[int, int, str] | None = None
         self._converting_word_name = ""
         self._conversion_progress = None  # (path, pages done, pages total) from the shared renderer
@@ -780,9 +783,11 @@ class FolderTab(QWidget):
         self._set_status(self.t("preparing_search"))
         self._set_searching(True)
 
-        if options.search_scope in ("word", "all"):
-            self.host.conversions.warm_up()  # the built-in converter takes seconds to start; overlap it with the scan
-        worker = SearchWorker(options, passwords=self._pdf_passwords, conversion_service=self.host.conversions)
+        self._direct_search = options.search_scope in ("word", "all") and direct_docx_available()
+        if options.search_scope in ("word", "all") and not self._direct_search:
+            self.host.conversions.warm_up()
+        worker = SearchWorker(options, passwords=self._pdf_passwords, conversion_service=self.host.conversions,
+                              direct_renderer=self._direct_renderer if self._direct_search else None)
         worker.signals.password_required.connect(
             lambda request, owner=worker: self._request_pdf_password(owner, request)
         )
@@ -792,6 +797,7 @@ class FolderTab(QWidget):
             (worker.signals.progress, self._search_progress),
             (worker.signals.converting, self._word_converting),
             (worker.signals.preliminary, self._preliminary_found),
+            (worker.signals.direct_preview, self._direct_preview_found),
             (worker.signals.resolved, self._document_resolved),
             (worker.signals.match_found, self._match_found),
         ):
@@ -907,8 +913,8 @@ class FolderTab(QWidget):
             stages.append(self.t(key, name=path.name, done=done, total=total))
         elif self._converting_word_name:
             stages.append(self.t("converting_word", name=self._converting_word_name))
-        pending = sum(isinstance(doc, PreliminaryDocument) and doc.path not in self._pending_errors
-                      for doc in self.documents)
+        pending = sum((isinstance(doc, PreliminaryDocument) or bool(doc.native and doc.native.provisional))
+                      and doc.path not in self._pending_errors for doc in self.documents)
         if pending and self._screening_state is not None and self._screening_state[0] >= self._screening_state[1]:
             stages.append(self.t("initial_search_done", count=pending))
         self._set_status("; ".join(stages) if stages else self.t("preparing_search"))
@@ -917,8 +923,10 @@ class FolderTab(QWidget):
         self, path: Path, relative_path: Path, preview_path: Path, match
     ) -> None:
         index = self._document_indexes.get(path)
-        if index is not None and isinstance(self.documents[index], PreliminaryDocument):
-            return
+        if index is not None:
+            current = self.documents[index]
+            if isinstance(current, PreliminaryDocument) or (current.native and current.native.provisional):
+                return
         if index is None:
             index = len(self.documents)
             self._document_indexes[path] = index
@@ -949,7 +957,8 @@ class FolderTab(QWidget):
         finished_documents = report.documents + failed
         received_matches = sum(len(document.matches) for document in self.documents)
         report_matches = sum(len(document.matches) for document in report.documents)
-        if len(self.documents) != len(finished_documents) or received_matches != report_matches:
+        rows_changed = [doc.path for doc in self.documents] != [doc.path for doc in finished_documents]
+        if rows_changed or received_matches != report_matches:
             self.documents = finished_documents
             self._populate_files()
         else:
@@ -1005,6 +1014,8 @@ class FolderTab(QWidget):
         count = self.t("pending_count", count=len(document.matches)) if isinstance(document, PreliminaryDocument) and document.matches else self.t("pending_page") if isinstance(document, PreliminaryDocument) else str(len(document.matches))
         if document.path in self._pending_errors:
             count = self.t("conversion_failed")
+        elif isinstance(document, DocumentMatch) and document.native and document.native.provisional:
+            count = self.t("pending_count", count=len(document.matches))
         item = QTreeWidgetItem([str(document.relative_path), count])
         item.setData(0, Qt.ItemDataRole.UserRole, index)
         item.setToolTip(0, str(document.path))
@@ -1027,8 +1038,7 @@ class FolderTab(QWidget):
             self.match_list.setCurrentItem(self.match_list.topLevelItem(match_row))
 
         if isinstance(document, PreliminaryDocument) and not document.matches:
-            self.preview.show_pending(self.t("preview_queued", ahead=0))
-            self._refresh_pending_preview()
+            self._show_preliminary(document)
 
     def next_match(self, direction: int = 1) -> None:
         targets = [
@@ -1100,12 +1110,22 @@ class FolderTab(QWidget):
             self.preview.clear()
             return
         if isinstance(document, PreliminaryDocument):
+            self._show_preliminary(document)
+            return
+        match = document.matches[row]
+        if document.native is None:
+            self.preview.show_match(str(document.preview_path or document.path), match)
+        else:
+            self.preview.show_match(str(document.path), match, native=document.native)
+
+    def _show_preliminary(self, document):
+        if document.path in self._pending_errors:
+            self.preview.show_pending(self.t("preview_failed", message=self._pending_errors[document.path]), animate=False)
+        elif self._direct_search and document.path.suffix.casefold() == ".docx":
+            self.preview.show_pending(self.t("direct_docx_pending"))
+        else:
             self.preview.show_pending(self.t("preview_queued", ahead=0))
             self._refresh_pending_preview()
-            return
-        self.preview.show_match(
-            str(document.preview_path or document.path), document.matches[row]
-        )
 
     def _refresh_result_labels(self) -> None:
         for i, document in enumerate(self.documents):
@@ -1297,6 +1317,7 @@ class FolderTab(QWidget):
         if self._password_dialog is not None:
             self._password_dialog.reject()
         self.preview.clear()
+        self._direct_renderer.dispose()
 
     def snapshot(self):
         self._save_pattern()
@@ -1306,13 +1327,19 @@ class FolderTab(QWidget):
         return dict(self.settings.state.values)
 
     def _preliminary_found(self, document):
-        if self._closing:
+        if self._closing or document.path in self._document_indexes:
             return
         index = len(self.documents)
         self._document_indexes[document.path] = index
         self.documents.append(document)
         self._append_file(document, index)
         self._refresh_search_status()
+
+    def _direct_preview_found(self, document):
+        if document.path not in self._document_indexes:
+            self._preliminary_found(document)
+        else:
+            self._document_resolved(document.path, document, "")
 
     def _document_resolved(self, path, result, error):
         if self._closing:
@@ -1371,6 +1398,9 @@ class FolderTab(QWidget):
             self.preview.show_pending(self.t("preview_failed", message=self._pending_errors[document.path]), animate=False)
             return
         state, ahead = self.host.conversions.state(document.path)
+        if state == "confirming" and self._direct_search and document.path.suffix.casefold() == ".docx":
+            self.preview.update_pending(self.t("direct_docx_pending"))
+            return
         key = {"queued": "preview_queued", "converting": "preview_converting"}.get(state, "preview_confirming")
         progress = self.host.conversions.progress(document.path) if state == "converting" else None
         if progress:

@@ -360,7 +360,7 @@ class FullScreenViewer(QWidget):
     def start(self) -> None:
         source = self.source
         if source._path is not None and source._match is not None:
-            self.preview.show_match(str(source._path), source._match, source._page_index)
+            self._mirror_match(str(source._path), source._match, source._page_index)
         mode = self.settings.value(self.LAYOUT_KEY, "single", type=str)
         if mode in LAYOUT_MODES and mode != "single":
             self.results_panel.mode_buttons[mode].setChecked(True)
@@ -374,8 +374,13 @@ class FullScreenViewer(QWidget):
         self.tools_bar.show()
         self.preview.image_label.setFocus()
 
-    def _mirror_match(self, path: str, match) -> None:
-        self.preview.show_match(path, match)
+    def _mirror_match(self, path: str, match, page=None) -> None:
+        if self.source._native is not None:
+            self.preview.show_match(path, match, page, native=self.source._native)
+        elif page is None:
+            self.preview.show_match(path, match)
+        else:
+            self.preview.show_match(path, match, page)
 
     def closeEvent(self, event) -> None:
         try:

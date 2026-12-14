@@ -50,7 +50,7 @@ def builtin_word_bundle(project_root: Path):
             "uv sync --extra builtin-word"
         )
     assets = project_root / "src" / "rgpdf" / "assets" / "ooxml"
-    for required in ("converter.html", "dist/docx.mjs", "dist/docx_parser_bg.wasm"):
+    for required in ("converter.html", "direct_preview.html", "dist/docx.mjs", "dist/docx_parser_bg.wasm"):
         if not (assets / required).is_file():
             raise SystemExit(
                 f"Missing renderer asset: {assets / required} "
