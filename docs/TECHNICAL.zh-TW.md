@@ -49,6 +49,8 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 
 排版期間可先搜尋 DOCX 文字，顯示初步命中。已排出的頁面若有命中，就能先預覽，並顯示暫定頁碼與標示。整份文件排版完成後，會以完整的結果取代初步結果。排版引擎會決定可見文字與閱讀順序，所以兩階段的命中數可能不同。
 
+可執行 `uv run --extra builtin-word python prototypes/word-preview/probe_native_webview.py 檔案.docx 關鍵字`，用系統 WebView 驗證同一套排版和搜尋流程。請選擇前幾頁有命中的多頁文件。驗證程式會檢查頁面 PNG 和命中座標是否早於完整結果抵達，並確認未載入 Qt WebEngine。它沿用內建 Word 轉換功能已使用的套件和渲染資源。已驗證 Windows WebView2，macOS WKWebView 仍需實測。
+
 ## 內建 Word 轉換
 
 選用的轉換器（`pip install "rgpdf[builtin-word]"`）可在沒有 Microsoft Word 或 LibreOffice 的情況下，把 `.docx` 轉成可搜尋的 PDF，搜尋、預覽與螢光標示沿用一般 PDF 管線，完全不需修改。它是 `word_conversion.available_converters()` 的第三個項目，與 `microsoft-word`、`libreoffice` 並列。

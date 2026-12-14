@@ -49,6 +49,8 @@ Run `uv run python prototypes/word-preview/direct_preview.py` from the repositor
 
 While layout runs, a search can show preliminary matches from the DOCX text. When a published page contains a match, the window can preview it with provisional page numbering and highlights. Once the entire document is laid out, the complete results replace the preliminary ones. The two match counts may differ because the layout engine determines visible text and reading order.
 
+To check the same layout and search pipeline with the system web view, run `uv run --extra builtin-word python prototypes/word-preview/probe_native_webview.py FILE.docx KEYWORD`. Use a multi-page file with a match near the beginning. The probe verifies that a PNG and its highlight coordinates arrive before the full results. It uses the existing built-in Word dependency and renderer assets, and checks that Qt WebEngine is absent. WebView2 was verified on Windows. WKWebView still needs a macOS run.
+
 ## Built-in Word renderer
 
 An optional converter (`pip install "rgpdf[builtin-word]"`) turns `.docx` into a searchable PDF without Microsoft Word or LibreOffice, so search, preview, and highlights reuse the normal PDF pipeline unchanged. It is a third entry in `word_conversion.available_converters()`, next to `microsoft-word` and `libreoffice`.
