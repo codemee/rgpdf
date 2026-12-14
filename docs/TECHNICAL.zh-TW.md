@@ -164,7 +164,7 @@ macOS 僅寫入 rgPDF 自有的 `~/Library/Services/Open in rgPDF.workflow`：Co
 
 `MainWindow` 管理 QTabWidget，`FolderTab` 各自持有表單、splitter、結果模型與預覽；主視窗安裝目前頁的工具列及狀態元件，以保留各頁選項。資料夾以解析後路徑與 Windows normcase 去重，同名標籤增加可區別的上層路徑；拖放逐一開啟有效資料夾／檔案所在目錄，其他頁工作中仍可開啟。最後一頁關閉後保留空白起始頁。FolderTabState 透過 QSettings array 保存各頁條件、splitter 與匯出目的地，恢復順序與目前頁但不還原結果、密碼或自動搜尋。舊設定建立首次工作階段，並保留為最後使用的預設值；失效路徑仍顯示但停用搜尋與匯出。外觀與僅本次工作階段有效的 PDF 密碼共用。FolderTabBar 的尺寸提示保留 32 px 標籤列，開啟資料夾按鈕移至主工具列第一個位置，採標準 34×34 px 尺寸，標籤列不再放角落按鈕。
 
-共用的 `folderWorkspaceFrame` QFrame 容納 QTabWidget 的標籤列與內容，不繪製最外層邊框或圓角。框內布局 margins／spacing 均為零；中央布局保留左右 12 px、下方 8 px 留白，工具列與外框之間沒有頂端間隔，工具列也不繪製底線。QTabWidget 保持關閉 document mode，面板只繪製向上貼合 1 px 的頂端細分隔線，接續標籤底線，不另繪側框或底框。標籤保留頂端圓角，相鄰標籤交疊 5 px。內容最小高度為 20 px、上方 padding 為 5 px，維持 32 px 標籤列。非作用中的標籤使用單色填色，並以 1 px Midlight 底線延續面板分隔線。Qt 將作用中的標籤繪製在前層，使用較亮的底色與 2 px Highlight 底線。未選取標籤下方 padding 為 6 px，選取的 2 px 底線則搭配 5 px padding，維持相同高度。自訂 20×20 px 關閉按鈕以 1 px 線條繪製 6×6 px 叉號，依資料夾元件識別觸發關閉，排序後不會關錯標籤；長標題從中間省略，完整路徑保留在 tooltip。工具列使用 Window 底色。內容區維持左右各 12 px 留白；Windows 標題列橫跨整個客戶區，其他平台工具列維持與內容對齊。
+共用的 `folderWorkspaceFrame` QFrame 容納 QTabWidget 的標籤列與內容，不繪製最外層邊框或圓角。框內布局 margins／spacing 均為零；中央布局保留左右 12 px、下方 8 px 留白，工具列與外框之間沒有頂端間隔，工具列也不繪製底線。QTabWidget 保持關閉 document mode，面板只繪製向上貼合 1 px 的頂端細分隔線，接續標籤底線，不另繪側框或底框。標籤保留頂端圓角，相鄰標籤交疊 5 px。只有相鄰標籤都未選取時，FolderTabBar 才在交界畫一小段半透明淡線。內容最小高度為 20 px、上方 padding 為 5 px，維持 32 px 標籤列。非作用中的標籤使用單色填色，並以 1 px Midlight 底線延續面板分隔線。Qt 將作用中的標籤繪製在前層，使用較亮的底色與 2 px Highlight 底線。未選取標籤下方 padding 為 6 px，選取的 2 px 底線則搭配 5 px padding，維持相同高度。自訂 20×20 px 關閉按鈕以 1 px 線條繪製 6×6 px 叉號，依資料夾元件識別觸發關閉，排序後不會關錯標籤；長標題從中間省略，完整路徑保留在 tooltip。工具列使用 Window 底色。內容區維持左右各 12 px 留白；Windows 標題列橫跨整個客戶區，其他平台工具列維持與內容對齊。
 
 搜尋或匯出期間，搜尋按鈕改為取消；按下後要求取消，工作結束再還原搜尋，不另設取消按鈕。檔案、命中清單與 PDF 預覽均移除內層圓角框。
 

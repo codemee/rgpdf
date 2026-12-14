@@ -6,7 +6,7 @@ All notable changes are documented here. Immutable releases use `vX.Y.Z`; the mo
 
 ## Unreleased
 
-- Layer folder tabs with a slight overlap and solid fills. The active tab sits in front and keeps its accent underline.
+- Layer folder tabs with a slight overlap and solid fills, and use a short seam to separate adjacent inactive tabs. The active tab sits in front and keeps its accent underline.
 
 - Record the exact DOCX renderer archive and asset hashes, and check the snapshot before bundling. Maintainers can reproduce or stage a renderer update without adding Node.js to the app.
 
