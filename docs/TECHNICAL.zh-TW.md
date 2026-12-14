@@ -45,7 +45,7 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 
 ## DOCX 直接搜尋與預覽
 
-內建元件可用，且未選「僅 Word／LibreOffice」時，主視窗會使用相同的系統渲染器。DOCX 另有排版佇列，已就緒的 PDF 和轉檔工作仍可並行處理。每個標籤共用一個 WebView 子程序排版和按需繪頁，索引與圖片保存在記憶體中。原有預覽窗格負責繪製螢光標示和選取文字。備援轉檔、舊式 Word 檔及手動匯出仍走原本的 PDF 佇列。封裝版透過 `--direct-docx-worker` 啟動子程序，沿用既有的 PyInstaller 渲染資源與平台後端。
+主視窗在「內建」模式下使用相同的系統渲染器。「自動」則優先使用 Word 或 LibreOffice，兩者都未安裝時才走直接搜尋。DOCX 另有排版佇列，已就緒的 PDF 和轉檔工作仍可並行處理。每個標籤共用一個 WebView 子程序排版和按需繪頁，索引與圖片保存在記憶體中。原有預覽窗格負責繪製螢光標示和選取文字。備援轉檔、舊式 Word 檔及手動匯出仍走原本的 PDF 佇列。封裝版透過 `--direct-docx-worker` 啟動子程序，沿用既有的 PyInstaller 渲染資源與平台後端。
 
 在專案根目錄執行 `uv run --extra builtin-word python prototypes/word-preview/direct_preview.py`。獨立的 Qt 視窗透過 pywebview 子程序使用系統 WebView，Windows 為 WebView2，macOS 為 WKWebView。它可開啟一份 DOCX，使用與 rgPDF 相同的 Python regex 引擎搜尋排版後的文字，只繪製目前查看的頁面並標示命中。畫面會顯示開啟、索引、搜尋及繪製耗時。頁碼由隨附的 DOCX 引擎決定，原型對換行的判定可能與 PDF 搜尋結果不同。
 

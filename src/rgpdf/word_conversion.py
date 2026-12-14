@@ -66,6 +66,20 @@ def _libreoffice_executable() -> Path | None:
     return next((path for path in candidates if path.is_file()), None)
 
 
+def office_converter_available() -> bool:
+    if sys.platform == "win32":
+        import winreg
+
+        # pywin32 can be installed even when Word itself is absent.
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"Word.Application\CLSID") as key:
+                if winreg.QueryValueEx(key, None)[0]:
+                    return True
+        except OSError:
+            pass
+    return _libreoffice_executable() is not None
+
+
 class _WordConverter:
     """Own a lazy Word application on the calling search thread."""
 

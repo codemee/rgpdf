@@ -1,9 +1,30 @@
 from threading import Event
+from types import SimpleNamespace
 
 import pymupdf as fitz
+import pytest
 
+from rgpdf import direct_docx
 from rgpdf.models import DocumentMatch, SearchOptions, TextMatch
 from rgpdf.search import search_folder
+
+
+@pytest.mark.parametrize(
+    ("mode", "office_installed", "expected"),
+    [
+        ("auto", True, False),
+        ("auto", False, True),
+        ("office", True, False),
+        ("builtin", True, True),
+        ("builtin-fast", True, True),
+    ],
+)
+def test_direct_docx_respects_office_priority(monkeypatch, mode, office_installed, expected):
+    monkeypatch.setattr(direct_docx, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(direct_docx, "_ooxml_available", lambda: True)
+    monkeypatch.setattr(direct_docx, "converter_mode", lambda: mode)
+    monkeypatch.setattr(direct_docx, "office_converter_available", lambda: office_installed)
+    assert direct_docx.direct_docx_available() is expected
 
 
 def test_direct_docx_does_not_use_pdf_cache_or_hold_up_ready_pdf(tmp_path, monkeypatch):

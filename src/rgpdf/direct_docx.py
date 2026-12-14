@@ -15,11 +15,15 @@ from rgpdf.direct_docx_text import extract_pages
 from rgpdf.models import DocumentMatch, ExtractedDocument, TextMatch
 from rgpdf.word_conversion import (
     ConversionCancelled, WordConversionError, _OoxmlConverter, _ooxml_available, converter_mode,
+    office_converter_available,
 )
 
 
 def direct_docx_available():
-    return sys.platform in {"win32", "darwin"} and converter_mode() != "office" and _ooxml_available()
+    if sys.platform not in {"win32", "darwin"} or not _ooxml_available():
+        return False
+    mode = converter_mode()
+    return mode in {"builtin", "builtin-fast"} or (mode == "auto" and not office_converter_available())
 
 
 @dataclass(frozen=True, slots=True)

@@ -120,13 +120,13 @@ F3／Alt+F3 切換目前標籤的下一個／上一個命中，並可跨文件�
 
 ### Word 轉換方式
 
-系統 WebView 與內建 Word 元件可用時，「自動」及兩種「內建」模式都會直接搜尋 `.docx`。若要以 Word 或 LibreOffice 的版面預覽，請選「僅 Word／LibreOffice」。直接預覽的分頁與複雜版面可能與 Word 不同。匯出 PDF 或需要退回轉檔時，仍會依模式選擇轉換器。
+「自動」優先用 Word 或 LibreOffice 搜尋與預覽。兩者都未安裝時，若內建 Word 元件與系統 WebView 可用，就直接搜尋 `.docx`。兩種「內建」模式即使有安裝 Word，也會優先直接搜尋 DOCX。直接預覽的分頁與複雜版面可能與 Word 不同。匯出 PDF 或需要退回轉檔時，仍會依模式選擇轉換器。
 
 設定面板（「…」）中的「Word 轉換方式」按鈕可循環切換：
 
 | 圖示 | 模式 | 說明 |
 | --- | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_auto.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_auto.png" width="34" height="34" alt="自動"></picture> | 自動（預設） | 直接搜尋 DOCX；轉 PDF 時依序使用 Word、LibreOffice、內建轉換 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_auto.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_auto.png" width="34" height="34" alt="自動"></picture> | 自動（預設） | 優先使用 Word，其次 LibreOffice。兩者都未安裝時，可用內建元件直接搜尋 DOCX |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/scope_word.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/scope_word.png" width="34" height="34" alt="Word"></picture> | 僅 Word／LibreOffice | 不使用內建轉換 |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_builtin.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_builtin.png" width="34" height="34" alt="內建"></picture> | 內建（完整品質） | 直接搜尋 DOCX；轉 PDF 時使用內建完整品質 |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_fast.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_fast.png" width="34" height="34" alt="快速"></picture> | 內建（快速） | 直接搜尋 DOCX；轉 PDF 時使用內建快速模式 |

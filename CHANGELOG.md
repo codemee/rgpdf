@@ -6,7 +6,7 @@ All notable changes are documented here. Immutable releases use `vX.Y.Z`; the mo
 
 ## Unreleased
 
-- Search DOCX directly in the main window through the system WebView. Show a highlighted page as soon as a match is available, then confirm the results after layout completes. Direct search does not create a PDF cache. Legacy Word files, PDF export, and conversion fallback retain the existing conversion path.
+- Search DOCX directly in the main window through the system WebView. Show a highlighted page as soon as a match is available, then confirm the results after layout completes. Direct search does not create a PDF cache. Auto still prefers Word or LibreOffice when installed. Legacy Word files, PDF export, and conversion fallback retain the existing conversion path.
 
 ## 0.1.19 — 2026-12-13
 
