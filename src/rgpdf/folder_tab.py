@@ -35,6 +35,7 @@ from rgpdf import __version__
 from rgpdf.export_dialog import WordExportDialog
 from rgpdf.i18n import translate
 from rgpdf.models import DocumentMatch, PreliminaryDocument, PreliminaryMatch, SearchOptions, SearchReport
+from rgpdf.direct_docx import DirectDocxRenderer, direct_docx_available
 from rgpdf.main_window_toolbar import SettingsToolBar
 from rgpdf.preview import PdfPreview
 from rgpdf.progress import SearchProgressBar
@@ -46,6 +47,8 @@ class FolderTab(QWidget):
     changed = Signal()
     LANGUAGE_CYCLE = ("system", "zh_TW", "en")
     THEME_CYCLE = ("system", "light", "dark")
+    PRESTART_DIRECT = True
+    PRESTART_IDLE_SECONDS = 300  # keep an unused, pre-started DOCX renderer while the user prepares a search
 
     def __init__(self, host, settings) -> None:
         super().__init__()
@@ -69,6 +72,8 @@ class FolderTab(QWidget):
         self._pdf_passwords = host._pdf_passwords
         self._password_dialog: QInputDialog | None = None
         self._closing = False
+        self._direct_renderer = DirectDocxRenderer(host.docx_page_cache, host.docx_index_cache)
+        self._direct_search = False
         self._search_progress_state: tuple[int, int, str] | None = None
         self._converting_word_name = ""
         self._conversion_progress = None  # (path, pages done, pages total) from the shared renderer
@@ -111,6 +116,7 @@ class FolderTab(QWidget):
         self.context_menu_button = SettingsButton("context_menu", checkable=True)
         self.theme_button = self._settings_button()
         self.converter_button = self._settings_button()
+        self.converter_quality_button = self._settings_button()
         self.regex_button = self._settings_button(checkable=True)
         self.regex_button.setChecked(use_regex)
         self.line_wrap_button = self._settings_button(checkable=True)
@@ -244,15 +250,22 @@ class FolderTab(QWidget):
         self.settings_panel_title.setStyleSheet("font-weight: 600;")
         panel_layout.addWidget(self.settings_panel_title)
         self.settings_panel_labels = {}
+        self.settings_word_rows = {}
         for key, button in (
             ("context", self.context_menu_button), ("language", self.language_button),
             ("theme", self.theme_button), ("converter", self.converter_button),
+            ("converter_quality", self.converter_quality_button),
         ):
             row = QHBoxLayout()
             row.setSpacing(8)
             row.addWidget(button)
             label = QLabel()
             label.setWordWrap(True)
+            if key in {"converter", "converter_quality"}:
+                self.settings_word_rows[key] = row
+                margins = panel_layout.contentsMargins()
+                label.setFixedWidth(self.settings_panel.width() - margins.left() - margins.right()
+                                    - button.width() - row.spacing())
             self.settings_panel_labels[key] = label
             row.addWidget(label, 1)
             panel_layout.addLayout(row)
@@ -264,9 +277,9 @@ class FolderTab(QWidget):
         self.version_label.setObjectName("settingsPanelVersion")
         self.version_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         panel_layout.addWidget(self.version_label)
-        panel_action = QWidgetAction(self.settings_menu)
-        panel_action.setDefaultWidget(self.settings_panel)
-        self.settings_menu.addAction(panel_action)
+        self.settings_panel_action = QWidgetAction(self.settings_menu)
+        self.settings_panel_action.setDefaultWidget(self.settings_panel)
+        self.settings_menu.addAction(self.settings_panel_action)
         self.more_button.clicked.connect(self._show_settings_panel)
 
         self.highlight_panel = QFrame()
@@ -352,6 +365,16 @@ class FolderTab(QWidget):
         self._pending_timer.setInterval(150)
         self._pending_timer.timeout.connect(self._refresh_pending_preview)
         self._pending_timer.start()
+        # Let the window paint first; the WebView then boots while the user picks a folder and types.
+        QTimer.singleShot(1000, self._prestart_direct_renderer)
+
+    def _prestart_direct_renderer(self) -> None:
+        """Warm the DOCX renderer only for a visible tab whose scope will actually need it."""
+        if (not self.PRESTART_DIRECT or self._closing or not self.isVisible()
+                or self.search_scope not in ("word", "all")
+                or not direct_docx_available()):
+            return
+        self._direct_renderer.prestart(idle_seconds=self.PRESTART_IDLE_SECONDS)
 
     def detach_results(self) -> QSplitter:
         """Hand the files/matches panes to a floating panel (fullscreen layer)."""
@@ -395,12 +418,34 @@ class FolderTab(QWidget):
         self.overflow_button.setToolTip(self.t("more_tools"))
         self.settings_panel_labels["language"].setText(self.language_button.toolTip())
         self.settings_panel_labels["theme"].setText(self.theme_button.toolTip())
-        self.settings_panel_labels["converter"].setText(self.converter_button.toolTip())
         builtin_available = self.host.builtin_converter_available
-        self.converter_button.setVisible(builtin_available)
-        self.settings_panel_labels["converter"].setVisible(builtin_available)
+        note = self.t("converter_layout_note") if builtin_available and self.host.converter_mode != "office" else ""
+        converter_text = self.converter_button.toolTip()
+        if note:
+            converter_text += "\n" + note
+        quality_text = self.converter_quality_button.toolTip()
+        for key, button, text in (
+            ("converter", self.converter_button, converter_text),
+            ("converter_quality", self.converter_quality_button, quality_text),
+        ):
+            label = self.settings_panel_labels[key]
+            label.setText(text)
+            label.setMinimumHeight(0)
+            label.setMinimumHeight(label.heightForWidth(label.width()))
+            label.setVisible(builtin_available)
+            button.setVisible(builtin_available)
+            self.settings_word_rows[key].invalidate()
+        self.converter_button.setAccessibleDescription(note)
+        self.converter_quality_button.setEnabled(self.host.converter_mode != "office" and not self.host.any_busy())
         state = self.t("enabled" if self.context_menu_button.isChecked() else "disabled")
         self.settings_panel_labels["context"].setText(f"{self.t('context_title')}：{state}")
+        # Refresh the menu's cached widget-action geometry after the text wraps.
+        layout = self.settings_panel.layout()
+        layout.invalidate()
+        self.settings_panel.setFixedHeight(layout.minimumSize().height())
+        self.settings_panel_action.setText(converter_text + "\n" + quality_text)
+        if self.settings_menu.isVisible():
+            self.settings_menu.adjustSize()
 
     TOOL_SEPARATOR_WIDTH = 6  # Matches the toolbar's ::separator metrics.
 
@@ -562,6 +607,7 @@ class FolderTab(QWidget):
         self.context_menu_button.clicked.connect(self._toggle_panel_integration)
         self.theme_button.clicked.connect(self._cycle_theme)
         self.converter_button.clicked.connect(self._cycle_converter)
+        self.converter_quality_button.clicked.connect(self.host._cycle_builtin_pdf_quality)
         self.recursive_button.toggled.connect(self._recursive_changed)
         self.case_button.toggled.connect(self._case_changed)
         self.whole_word_button.toggled.connect(self._whole_word_changed)
@@ -780,9 +826,14 @@ class FolderTab(QWidget):
         self._set_status(self.t("preparing_search"))
         self._set_searching(True)
 
-        if options.search_scope in ("word", "all"):
-            self.host.conversions.warm_up()  # the built-in converter takes seconds to start; overlap it with the scan
-        worker = SearchWorker(options, passwords=self._pdf_passwords, conversion_service=self.host.conversions)
+        self._direct_search = options.search_scope in ("word", "all") and direct_docx_available()
+        if self._direct_search:
+            # Boot the WebView while the folder is screened, instead of at the first DOCX.
+            self._direct_renderer.prestart()
+        elif options.search_scope in ("word", "all"):
+            self.host.conversions.warm_up()
+        worker = SearchWorker(options, passwords=self._pdf_passwords, conversion_service=self.host.conversions,
+                              direct_renderer=self._direct_renderer if self._direct_search else None)
         worker.signals.password_required.connect(
             lambda request, owner=worker: self._request_pdf_password(owner, request)
         )
@@ -792,6 +843,7 @@ class FolderTab(QWidget):
             (worker.signals.progress, self._search_progress),
             (worker.signals.converting, self._word_converting),
             (worker.signals.preliminary, self._preliminary_found),
+            (worker.signals.direct_preview, self._direct_preview_found),
             (worker.signals.resolved, self._document_resolved),
             (worker.signals.match_found, self._match_found),
         ):
@@ -907,8 +959,8 @@ class FolderTab(QWidget):
             stages.append(self.t(key, name=path.name, done=done, total=total))
         elif self._converting_word_name:
             stages.append(self.t("converting_word", name=self._converting_word_name))
-        pending = sum(isinstance(doc, PreliminaryDocument) and doc.path not in self._pending_errors
-                      for doc in self.documents)
+        pending = sum((isinstance(doc, PreliminaryDocument) or bool(doc.native and doc.native.provisional))
+                      and doc.path not in self._pending_errors for doc in self.documents)
         if pending and self._screening_state is not None and self._screening_state[0] >= self._screening_state[1]:
             stages.append(self.t("initial_search_done", count=pending))
         self._set_status("; ".join(stages) if stages else self.t("preparing_search"))
@@ -917,8 +969,10 @@ class FolderTab(QWidget):
         self, path: Path, relative_path: Path, preview_path: Path, match
     ) -> None:
         index = self._document_indexes.get(path)
-        if index is not None and isinstance(self.documents[index], PreliminaryDocument):
-            return
+        if index is not None:
+            current = self.documents[index]
+            if isinstance(current, PreliminaryDocument) or (current.native and current.native.provisional):
+                return
         if index is None:
             index = len(self.documents)
             self._document_indexes[path] = index
@@ -949,7 +1003,8 @@ class FolderTab(QWidget):
         finished_documents = report.documents + failed
         received_matches = sum(len(document.matches) for document in self.documents)
         report_matches = sum(len(document.matches) for document in report.documents)
-        if len(self.documents) != len(finished_documents) or received_matches != report_matches:
+        rows_changed = [doc.path for doc in self.documents] != [doc.path for doc in finished_documents]
+        if rows_changed or received_matches != report_matches:
             self.documents = finished_documents
             self._populate_files()
         else:
@@ -1002,9 +1057,13 @@ class FolderTab(QWidget):
     def _append_file(
         self, document: DocumentMatch | PreliminaryDocument, index: int, *, select_first: bool = True
     ) -> None:
-        count = self.t("pending_count", count=len(document.matches)) if isinstance(document, PreliminaryDocument) and document.matches else self.t("pending_page") if isinstance(document, PreliminaryDocument) else str(len(document.matches))
+        # Pending counts are provisional, so show only the state until the result is confirmed.
         if document.path in self._pending_errors:
             count = self.t("conversion_failed")
+        elif isinstance(document, PreliminaryDocument) or (document.native and document.native.provisional):
+            count = self.t("pending_page")
+        else:
+            count = str(len(document.matches))
         item = QTreeWidgetItem([str(document.relative_path), count])
         item.setData(0, Qt.ItemDataRole.UserRole, index)
         item.setToolTip(0, str(document.path))
@@ -1027,8 +1086,7 @@ class FolderTab(QWidget):
             self.match_list.setCurrentItem(self.match_list.topLevelItem(match_row))
 
         if isinstance(document, PreliminaryDocument) and not document.matches:
-            self.preview.show_pending(self.t("preview_queued", ahead=0))
-            self._refresh_pending_preview()
+            self._show_preliminary(document)
 
     def next_match(self, direction: int = 1) -> None:
         targets = [
@@ -1100,19 +1158,28 @@ class FolderTab(QWidget):
             self.preview.clear()
             return
         if isinstance(document, PreliminaryDocument):
+            self._show_preliminary(document)
+            return
+        match = document.matches[row]
+        if document.native is None:
+            self.preview.show_match(str(document.preview_path or document.path), match)
+        else:
+            self.preview.show_match(str(document.path), match, native=document.native)
+
+    def _show_preliminary(self, document):
+        if document.path in self._pending_errors:
+            self.preview.show_pending(self.t("preview_failed", message=self._pending_errors[document.path]), animate=False)
+        elif self._direct_search and document.path.suffix.casefold() == ".docx":
+            self.preview.show_pending(self.t("direct_docx_pending"))
+        else:
             self.preview.show_pending(self.t("preview_queued", ahead=0))
             self._refresh_pending_preview()
-            return
-        self.preview.show_match(
-            str(document.preview_path or document.path), document.matches[row]
-        )
 
     def _refresh_result_labels(self) -> None:
         for i, document in enumerate(self.documents):
             item = self.file_list.topLevelItem(i)
             if item is not None and isinstance(document, PreliminaryDocument):
-                text = self.t("pending_count", count=len(document.matches)) if document.matches else self.t("pending_page")
-                item.setText(1, self.t("conversion_failed") if document.path in self._pending_errors else text)
+                item.setText(1, self.t("conversion_failed" if document.path in self._pending_errors else "pending_page"))
         for i in range(self.match_list.topLevelItemCount()):
             item = self.match_list.topLevelItem(i)
             if not item.text(0)[0:1].isdigit():
@@ -1153,6 +1220,7 @@ class FolderTab(QWidget):
         self.search_scope = scopes[(scopes.index(self.search_scope) + 1) % len(scopes)]
         self.settings.setValue("search/scope", self.search_scope)
         self._refresh_settings_buttons()
+        self._prestart_direct_renderer()
 
     def _save_stem_filter(self) -> None:
         self.settings.setValue("search/stem_glob", self.stem_filter_edit.text())
@@ -1203,13 +1271,17 @@ class FolderTab(QWidget):
         self.theme_button.setAccessibleName(self.theme_button.toolTip())
         mode = self.host.converter_mode
         self.converter_button.set_icon_kind(
-            {"auto": "converter_auto", "office": "scope_word", "builtin": "converter_builtin",
-             "builtin-fast": "converter_fast"}[mode]
+            {"auto": "converter_auto", "office": "scope_word", "builtin": "converter_builtin"}[mode]
         )
         self.converter_button.setToolTip(
             f"{self.t('word_converter')}：{self.t('converter_' + mode.replace('-', '_'))}"
         )
         self.converter_button.setAccessibleName(self.converter_button.toolTip())
+        quality = self.host.builtin_pdf_quality
+        self.converter_quality_button.set_icon_kind("converter_fast" if quality == "fast" else "converter_quality")
+        self.converter_quality_button.setToolTip(
+            f"{self.t('builtin_pdf_quality')}：{self.t('builtin_pdf_' + quality)}"
+        )
         self._refresh_settings_panel()
         self.recursive_button.set_icon_kind("recursive")
         self.recursive_button.setToolTip(
@@ -1297,6 +1369,7 @@ class FolderTab(QWidget):
         if self._password_dialog is not None:
             self._password_dialog.reject()
         self.preview.clear()
+        self._direct_renderer.dispose()
 
     def snapshot(self):
         self._save_pattern()
@@ -1306,13 +1379,19 @@ class FolderTab(QWidget):
         return dict(self.settings.state.values)
 
     def _preliminary_found(self, document):
-        if self._closing:
+        if self._closing or document.path in self._document_indexes:
             return
         index = len(self.documents)
         self._document_indexes[document.path] = index
         self.documents.append(document)
         self._append_file(document, index)
         self._refresh_search_status()
+
+    def _direct_preview_found(self, document):
+        if document.path not in self._document_indexes:
+            self._preliminary_found(document)
+        else:
+            self._document_resolved(document.path, document, "")
 
     def _document_resolved(self, path, result, error):
         if self._closing:
@@ -1371,6 +1450,9 @@ class FolderTab(QWidget):
             self.preview.show_pending(self.t("preview_failed", message=self._pending_errors[document.path]), animate=False)
             return
         state, ahead = self.host.conversions.state(document.path)
+        if state == "confirming" and self._direct_search and document.path.suffix.casefold() == ".docx":
+            self.preview.update_pending(self.t("direct_docx_pending"))
+            return
         key = {"queued": "preview_queued", "converting": "preview_converting"}.get(state, "preview_confirming")
         progress = self.host.conversions.progress(document.path) if state == "converting" else None
         if progress:

@@ -30,6 +30,7 @@ class PdfPasswordRequest:
 
 class WorkerSignals(QObject):
     preliminary = Signal(object)
+    direct_preview = Signal(object)
     resolved = Signal(object, object, str)
     password_required = Signal(object)
     progress = Signal(int, int, str)
@@ -48,6 +49,7 @@ class SearchWorker(QRunnable):
         prepare_word: Callable[[Path, Event | None], Path] | None = None,
         passwords: PdfPasswords | None = None,
         conversion_service=None,
+        direct_renderer=None,
     ) -> None:
         super().__init__()
         self.options = options
@@ -55,6 +57,7 @@ class SearchWorker(QRunnable):
         self.cancel_event = Event()
         self.prepare_word = prepare_word
         self.conversion_service = conversion_service
+        self.direct_renderer = direct_renderer
         self.passwords = passwords if passwords is not None else PdfPasswords()
 
     def _request_password(self, path: Path, incorrect: bool) -> str | None:
@@ -93,6 +96,8 @@ class SearchWorker(QRunnable):
                 password_accepted=self.passwords.remember,
                 conversion_service=self.conversion_service,
                 preliminary=self.signals.preliminary.emit,
+                direct_renderer=self.direct_renderer,
+                direct_preview=self.signals.direct_preview.emit,
                 document_resolved=self.signals.resolved.emit,
                 conversion_started=lambda path: self.signals.converting.emit(path.name),
                 conversion_finished=lambda: self.signals.converting.emit(""),

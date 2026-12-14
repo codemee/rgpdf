@@ -1,7 +1,8 @@
 # Copyright (C) 2026 meebox
 # SPDX-License-Identifier: AGPL-3.0-only
 
-from PySide6.QtCore import QEvent, Signal
+from PySide6.QtCore import QEvent, QLineF, Qt, Signal
+from PySide6.QtGui import QPainter, QPalette, QPen
 from PySide6.QtWidgets import QFrame, QStackedWidget, QTabBar, QToolBar, QVBoxLayout
 from rgpdf.buttons import SettingsButton
 
@@ -20,6 +21,21 @@ class FolderTabBar(QTabBar):
         size = super().minimumSizeHint()
         size.setHeight(max(size.height(), self.ROW_HEIGHT))
         return size
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        active = self.currentIndex()
+        with QPainter(self) as painter:
+            color = self.palette().color(QPalette.ColorRole.Mid)
+            color.setAlphaF(0.42)
+            painter.setPen(QPen(color, 1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            for index in range(1, self.count()):
+                if active in (index - 1, index):
+                    continue
+                rect = self.tabRect(index)
+                x = rect.left() + 0.5
+                y = rect.center().y()
+                painter.drawLine(QLineF(x, y - 5, x, y + 6))
 
 
 class FolderTabs(QFrame):

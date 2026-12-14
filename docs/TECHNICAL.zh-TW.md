@@ -43,6 +43,28 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 
 每個標籤內搜尋與匯出互斥，不同標籤可同時執行，轉檔則共用服務依序處理；清除快取為全視窗操作，工作期間停用。先呼叫 `cached_word_pdf`，因此即使未安裝轉檔程式，也能沿用任一渲染器的有效快取；缺少快取才透過共用指紋快取 API 與共用轉檔服務 轉檔，不做內容初篩。先在輸出目錄暫存完整 PDF，再以獨占建立方式複製；明確選擇覆寫時才取代目標。獨占建立可避免檢查後才出現的同名檔遭覆寫，也不依賴硬連結支援。複製失敗會清除未完成的輸出，收集個別錯誤並繼續其他檔案。狀態列顯示進度，可取消並保留已完成的匯出與快取；關閉視窗會取消後續作業。最後輸出資料夾儲存於 `export/folder`。
 
+## DOCX 直接搜尋與預覽
+
+主視窗在「內建」模式下使用相同的系統渲染器。「自動」則優先使用 Word 或 LibreOffice，兩者都未安裝時才走直接搜尋。DOCX 另有排版佇列，已就緒的 PDF 和轉檔工作仍可並行處理。每個標籤共用一個 WebView 子程序排版和按需繪頁，索引與圖片保存在記憶體中。原有預覽窗格負責繪製螢光標示和選取文字。備援轉檔、舊式 Word 檔及手動匯出仍走原本的 PDF 佇列。封裝版透過 `--direct-docx-worker` 啟動子程序，沿用既有的 PyInstaller 渲染資源與平台後端。
+
+同一視窗的標籤共用 64 MiB 記憶體頁面快取，滿額時淘汰最久未使用的頁面。每個項目依解析後路徑、檔案大小、修改時間和頁碼識別，只保留解析度最高的 PNG 與可選取文字。螢光標示在顯示時繪製。完整命中快取時會在進入 WebView 排程前返回，即使渲染器正在排版其他文件也能使用。放大時可先顯示快取的低解析度圖片，再更新為較清晰的版本。暫定排版頁面不會用來顯示正式排版。
+
+同一視窗也共用上限 32 MiB 的正式搜尋索引，滿額時淘汰最久未使用的項目。索引依解析後路徑、檔案大小、修改時間及換行模式識別，存放文字、逐字座標與頁面尺寸。初篩工作執行緒以目前的關鍵字直接搜尋有效索引，結果可跳過 WebView 佇列。缺少的預覽圖片會在搜尋工作送出結果之後才交由 WebView 準備。
+
+搜尋工作會先以 1.5 倍解析度繪製第一個正式命中頁，送出該文件的搜尋結果。排版仍開啟且快取有空間時，會繼續預先繪製其餘命中頁。每頁沿用正式排版的文字座標，繪製完成後釋放渲染器，讓手動預覽優先。預先繪製失敗時仍會保留已確認的搜尋結果。適合寬度及整頁檢視可直接顯示完整的快取畫面，手動放大時可再要求較高解析度的畫面。
+
+直接渲染器的啟動（Python 子程序、WebView2、頁面與 ooxml 模組載入）約需數秒，與文件大小無關，所以資料夾分頁會預先啟動：視窗顯示約 1 秒後、開始搜尋時，以及搜尋範圍切到 Word／全部時（僅限可見分頁，且範圍需包含 Word）。預先啟動的閒置保留時間為 5 分鐘（`PRESTART_IDLE_SECONDS`），一般工作後仍為 90 秒。排版中的暫定結果只傳送上次之後新增的頁面（含上次最後一頁，因其可能尚未排完）。
+
+以環境變數 `RGPDF_DOCX_TRACE=1` 啟動工作程序，頁面會回報各階段計時（讀檔、載入、部分排版、文字收集、繪製）以及 worker 的啟動時間點。`uv run --extra builtin-word python scripts/profile_docx_first_preview.py [--source 檔案] [--query 關鍵字] [--prestart 秒數]` 會輸出從搜尋開始到首個預覽的時間軸；未指定檔案時會產生合成的大型 DOCX。
+
+設定分別以 `word/converter_mode` 儲存 Word 處理方式，以 `word/builtin_pdf_quality` 儲存內建 PDF 品質。舊的 `builtin-fast` 會遷移成 `builtin` 加上快速品質。只有實際產生內建 PDF（包含「自動」的內建備援）時，品質才會影響轉換器與快取鍵。共用轉檔程序會在設定改變後，為後續工作更新轉換器。
+
+在專案根目錄執行 `uv run --extra builtin-word python prototypes/word-preview/direct_preview.py`。獨立的 Qt 視窗透過 pywebview 子程序使用系統 WebView，Windows 為 WebView2，macOS 為 WKWebView。它可開啟一份 DOCX，使用與 rgPDF 相同的 Python regex 引擎搜尋排版後的文字，只繪製目前查看的頁面並標示命中。畫面會顯示開啟、索引、搜尋及繪製耗時。頁碼由隨附的 DOCX 引擎決定，原型對換行的判定可能與 PDF 搜尋結果不同。
+
+排版期間可先搜尋 DOCX 文字，顯示初步命中。已排出的頁面若有命中，就能先預覽，並顯示暫定頁碼與標示。整份文件排版完成後，會以完整的結果取代初步結果。排版引擎會決定可見文字與閱讀順序，所以兩階段的命中數可能不同。
+
+可執行 `uv run --extra builtin-word python prototypes/word-preview/probe_native_webview.py 檔案.docx 關鍵字`，用系統 WebView 驗證同一套排版和搜尋流程。請選擇前幾頁有命中的多頁文件。驗證程式會檢查頁面 PNG 和命中座標是否早於完整結果抵達，並確認未載入 Qt WebEngine。它沿用內建 Word 轉換功能已使用的套件和渲染資源。已驗證 Windows WebView2，macOS WKWebView 仍需實測。
+
 ## 內建 Word 轉換
 
 選用的轉換器（`pip install "rgpdf[builtin-word]"`）可在沒有 Microsoft Word 或 LibreOffice 的情況下，把 `.docx` 轉成可搜尋的 PDF，搜尋、預覽與螢光標示沿用一般 PDF 管線，完全不需修改。它是 `word_conversion.available_converters()` 的第三個項目，與 `microsoft-word`、`libreoffice` 並列。
@@ -51,7 +73,17 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 | --- | --- |
 | `word_conversion.py` | 轉換模式（`auto`、`office`、`builtin`、`builtin-fast`；`set_converter_mode`）、`_OoxmlConverter`（父行程端）、快取名稱 `ooxml-r2`／`ooxml-fast-r2`（輸出改變時請提高後綴） |
 | `ooxml_worker.py` | 子行程：隱藏的 pywebview 視窗、本機 HTTP 伺服器、組合 PDF |
-| `assets/ooxml/` | 內附 `@silurus/ooxml` 0.91.2 的 `dist/`（僅 DOCX，約 8.4 MB：`docx.mjs` 與 `docx-source-worker.mjs` 的遞迴相依，加上 wasm 解析器與 render worker；MIT，附其聲明）；由 `converter.html` 驅動。根目錄 `.gitignore` 會忽略 `dist/`，因此為此資料夾加了例外——少了它，取得的原始碼只有 `converter.html` 而沒有模組，每次轉換都會以 `Importing a module script failed` 失敗。更動檔案後請以 `uv run rgpdf --ooxml-worker src/rgpdf/assets/ooxml/warm.docx OUT.pdf` 確認 |
+| `assets/ooxml/` | 內附 `@silurus/ooxml` 的 DOCX 資源，由 `SNAPSHOT.json` 固定版本、壓縮檔網址、SHA-512 與各檔案的 SHA-256。`converter.html` 與 `direct_preview.html` 共用這些資源。Windows 和 macOS 封裝只收錄快照及 rgPDF 的整合檔案。 |
+
+### 更新內附的 DOCX 渲染器
+
+在專案根目錄執行下列命令。驗證與重建透過 uv 執行 Python；從 npm 下載時需要網路，也可用 `--archive` 提供本機壓縮檔。
+
+1. 執行 `uv run python scripts/vendor_ooxml.py rebuild --verify` 重現目前版本。工具會核對 npm 壓縮檔的 SHA-512、重建 DOCX 資源清單，再逐檔比對雜湊。
+2. 開一個獨立更新分支。讀過上游發布說明後，執行 `uv run python scripts/vendor_ooxml.py rebuild --version X.Y.Z --output .test-tmp-ooxml-next`，把指定版本預先輸出，檢查檔案數、體積、授權和資源差異。工具會追蹤常值匯入與資源網址；上游新增以程式計算的網址時，仍需人工檢查與執行驗證。
+3. 在乾淨的 checkout 執行 `uv run python scripts/vendor_ooxml.py rebuild --version X.Y.Z --integrity SHA512_VALUE --apply`，使用暫存版 `SNAPSHOT.json` 的完整性雜湊。若已有本機壓縮檔，可加上 `--archive ARCHIVE.tgz`。命令會替換內附快照，保留 rgPDF 的 HTML 與範例。
+4. 執行 `uv run python scripts/vendor_ooxml.py check --strict` 與完整測試，再分別在 Windows 和 macOS 執行 `uv run --extra builtin-word python scripts/check_docx_renderer.py`。若樣本在前幾頁就有命中，可加 `--source FILE.docx --query KEYWORD --progressive`。用含中日韓文字、表格、註腳的樣本比較頁碼、標示和排版時間。發布 CI 也會對封裝版執行驗證；macOS 渲染檢查在該平台完成驗證前先回報結果，不阻擋發布。
+5. 若新版改變 PDF 輸出，同步更新 `OOXML_NAME` 和 `OOXML_FAST_NAME` 的尾碼，避免搜尋或匯出沿用上一版的 PDF 快取。快照與整合改動一起提交，方便回退。
 | `conversion_service.py` | 記錄執行中項目的（已轉頁數、總頁數；總頁數 `-1` 表示 worker 啟動中、`0` 表示載入文件、`n` 表示逐頁算圖）；`progress()`／`running()` 供預覽區與狀態列使用 |
 
 **行程模型。** worker 以 `python -m rgpdf.ooxml_worker` 執行（封裝版為 `rgpdf.exe --ooxml-worker`，在 `bootstrap.main` 解析參數前分派）。它從隨機的 `127.0.0.1` 埠提供資源與輸入檔，並在隱藏的系統 Web 視圖（Windows 為 WebView2）中載入。行程間用原始的 stdin／stdout 檔案描述子傳送 JSON 行（`pythonw` 下 `sys.stdout` 為 `None`）：`ready`、`begin`、`progress`、`done`、`error`。`word_conversion_session()` 讓每個轉換執行緒共用一個 `_OoxmlConverter`，所以一次搜尋只啟動一次 Web 視圖；閒置 90 秒後結束，取消、逾時或任何錯誤都會強制結束，不會在狀態不明時重用。
@@ -99,7 +131,7 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 
 每個 `FolderTab` 各自持有小型 QThreadPool，單頁等待搜尋／匯出不會占滿其他頁的工作容量；每次搜尋使用自己的可重用 spawn PDF 子程序。應用程式共用一個 `WordConversionService` 與專用轉檔執行緒，COM 初始化、延遲啟動的 Word、轉檔與關閉均在此執行緒完成。要求以解析後來源路徑、大小與修改時間識別，依 FIFO 排程；ticket 共用 Future，取消一個訂閱不影響其他使用者，無人需要的排隊工作略過，來源改變則拒絕舊結果。有效快取不必等待轉檔。搜尋掃描以非同步方式送出候選後繼續其他檔案，Future 完成回呼將 PDF 放入無容量限制的就緒佇列，不等待 PDF 搜尋；原生 PDF 與快取可以先回報。
 
-`PreliminaryDocument`／`PreliminaryMatch` 保存 DOCX 段落與文字位移，不提供頁碼或 PDF 矩形。`word_text.py` 接合段落內的 XML run、保留段落邊界，套用大小寫／Regex 與逾時並限制前後文；無法擷取不會排除候選。逐檔確認事件以 PDF 正式結果替換初步列，假陽性移除，失敗則保留不播放動畫的錯誤預覽；`TextMatch` 始終只代表 PDF 命中。預覽區分等待轉檔（含前方文件數）、正在轉檔與 PDF 確認；待處理時停用翻頁與剪貼簿工具。QTimer 動畫隱藏時停止；選取與請求擁有者檢查避免舊結果更新其他頁面。
+`PreliminaryDocument`／`PreliminaryMatch` 保存 DOCX 段落與文字位移，不提供頁碼或 PDF 矩形。`word_text.py` 接合段落內的 XML run、保留段落邊界，套用大小寫／Regex 與逾時並限制前後文；無法擷取不會排除候選。逐檔確認事件以 DOCX 完整排版或轉出 PDF 的結果替換初步列，移除假陽性，失敗時顯示錯誤預覽。`TextMatch` 保存產生該結果的渲染器所提供的頁面座標。預覽區分等待轉檔（含前方文件數）、正在轉檔與 PDF 確認；待處理時停用翻頁與剪貼簿工具。QTimer 動畫隱藏時停止；選取與請求擁有者檢查避免舊結果更新其他頁面。
 
 取消或關閉單一標籤會停止該頁初篩與 PDF 子程序，並釋放轉檔訂閱，其他標籤繼續執行。關閉工作中的標籤先確認，再等其工作／預覽回呼清理後釋放。關閉應用程式取消所有工作，非阻塞地等待轉檔與 COM 清理。密碼對話框為非模態且綁定原工作，工作物件識別檢查拒絕過時事件。任一標籤工作或共用轉檔尚未完成時不能清除快取；清除時使全部標籤的 Word 結果失效。
 
@@ -142,7 +174,7 @@ macOS 僅寫入 rgPDF 自有的 `~/Library/Services/Open in rgPDF.workflow`：Co
 
 `MainWindow` 管理 QTabWidget，`FolderTab` 各自持有表單、splitter、結果模型與預覽；主視窗安裝目前頁的工具列及狀態元件，以保留各頁選項。資料夾以解析後路徑與 Windows normcase 去重，同名標籤增加可區別的上層路徑；拖放逐一開啟有效資料夾／檔案所在目錄，其他頁工作中仍可開啟。最後一頁關閉後保留空白起始頁。FolderTabState 透過 QSettings array 保存各頁條件、splitter 與匯出目的地，恢復順序與目前頁但不還原結果、密碼或自動搜尋。舊設定建立首次工作階段，並保留為最後使用的預設值；失效路徑仍顯示但停用搜尋與匯出。外觀與僅本次工作階段有效的 PDF 密碼共用。FolderTabBar 的尺寸提示保留 32 px 標籤列，開啟資料夾按鈕移至主工具列第一個位置，採標準 34×34 px 尺寸，標籤列不再放角落按鈕。
 
-共用的 `folderWorkspaceFrame` QFrame 容納 QTabWidget 的標籤列與內容，不繪製最外層邊框或圓角。框內布局 margins／spacing 均為零；中央布局保留左右 12 px、下方 8 px 留白，工具列與外框之間沒有頂端間隔，工具列也不繪製底線。QTabWidget 保持關閉 document mode，面板只繪製向上貼合 1 px 的頂端細分隔線，接續標籤底線，不另繪側框或底框。標籤頂端 margin 為零、內容最小高度為 20 px，維持 32 px 標籤列而不增加垂直空隙。選取標籤以 Base 底色搭配 2 px Highlight 下緣線，未選取時透明、移入時使用 AlternateBase，並以 1 px Midlight 下緣框線延續面板上緣，避免背景遮線。未選取標籤下方 padding 為 6 px，選取的 2 px 底線則搭配 5 px padding，維持相同高度。自訂 20×20 px 關閉按鈕以 1 px 線條繪製 6×6 px 叉號，依資料夾元件識別觸發關閉，排序後不會關錯標籤；長標題從中間省略，完整路徑保留在 tooltip。工具列使用 Window 底色；標籤上方 padding 為 5 px。內容區維持左右各 12 px 留白；Windows 標題列橫跨整個客戶區，其他平台工具列維持與內容對齊。
+共用的 `folderWorkspaceFrame` QFrame 容納 QTabWidget 的標籤列與內容，不繪製最外層邊框或圓角。框內布局 margins／spacing 均為零；中央布局保留左右 12 px、下方 8 px 留白，工具列與外框之間沒有頂端間隔，工具列也不繪製底線。QTabWidget 保持關閉 document mode，面板只繪製向上貼合 1 px 的頂端細分隔線，接續標籤底線，不另繪側框或底框。標籤保留頂端圓角，相鄰標籤交疊 5 px。只有相鄰標籤都未選取時，FolderTabBar 才在交界畫一小段半透明淡線。內容最小高度為 20 px、上方 padding 為 5 px，維持 32 px 標籤列。非作用中的標籤使用單色填色，並以 1 px Midlight 底線延續面板分隔線。Qt 將作用中的標籤繪製在前層，使用較亮的底色與 2 px Highlight 底線。未選取標籤下方 padding 為 6 px，選取的 2 px 底線則搭配 5 px padding，維持相同高度。自訂 20×20 px 關閉按鈕以 1 px 線條繪製 6×6 px 叉號，依資料夾元件識別觸發關閉，排序後不會關錯標籤；長標題從中間省略，完整路徑保留在 tooltip。工具列使用 Window 底色。內容區維持左右各 12 px 留白；Windows 標題列橫跨整個客戶區，其他平台工具列維持與內容對齊。
 
 搜尋或匯出期間，搜尋按鈕改為取消；按下後要求取消，工作結束再還原搜尋，不另設取消按鈕。檔案、命中清單與 PDF 預覽均移除內層圓角框。
 

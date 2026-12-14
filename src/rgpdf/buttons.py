@@ -401,6 +401,34 @@ class SettingsButton(QToolButton):
                 Qt.AlignmentFlag.AlignCenter,
                 "W",
             )
+        elif self.icon_kind == "converter_auto":
+            x, y = center.x(), center.y()
+            painter.drawLine(QLineF(x - 8, y, x - 3, y))
+            for offset in (-5, 5):
+                painter.drawPolyline([
+                    QPointF(x - 3, y), QPointF(x + 2, y + offset), QPointF(x + 8, y + offset),
+                ])
+                painter.drawPolyline([
+                    QPointF(x + 5, y + offset - 3), QPointF(x + 8, y + offset),
+                    QPointF(x + 5, y + offset + 3),
+                ])
+        elif self.icon_kind in {"converter_builtin", "converter_quality", "converter_fast"}:
+            painter.save()
+            painter.translate(center)
+            page = QPainterPath(QPointF(-6, -8))
+            for x, y in ((2, -8), (6, -4), (6, 8), (-6, 8)):
+                page.lineTo(x, y)
+            page.closeSubpath()
+            painter.drawPath(page)
+            painter.drawPolyline([QPointF(2, -8), QPointF(2, -4), QPointF(6, -4)])
+            if self.icon_kind == "converter_builtin":
+                painter.drawLine(QLineF(-3, -1, 3, -1))
+                painter.drawLine(QLineF(-3, 3, 2, 3))
+            elif self.icon_kind == "converter_quality":
+                painter.drawPolyline([QPointF(-3, 2), QPointF(-1, 4), QPointF(3, -1)])
+            else:
+                painter.drawPolyline([QPointF(1, -2), QPointF(-2, 2), QPointF(2, 2), QPointF(-1, 6)])
+            painter.restore()
         else:
             font = painter.font()
             font.setBold(True)
@@ -412,9 +440,6 @@ class SettingsButton(QToolButton):
                 "case": "Aa",
                 "regex": ".*",
                 "about": "i",
-                "converter_auto": "A",
-                "converter_builtin": "C",
-                "converter_fast": "F",
             }
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, labels.get(self.icon_kind, ""))
         painter.end()

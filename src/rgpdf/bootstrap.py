@@ -40,6 +40,9 @@ def main(argv=None, *, _instance_factory=LocalInstance) -> int:
     if raw_arguments[:1] == ['--ooxml-worker']:  # Internal: frozen builds re-run themselves as the converter.
         from rgpdf.ooxml_worker import main as worker_main
         return worker_main(raw_arguments[1:])
+    if raw_arguments == ['--direct-docx-worker']:
+        from rgpdf.direct_docx_worker import main as direct_main
+        return direct_main()
     arguments = parse_arguments(argv)
     if arguments.install_context_menu or arguments.remove_context_menu:
         from rgpdf.context_menu import set_enabled

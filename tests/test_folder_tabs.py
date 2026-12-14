@@ -32,13 +32,34 @@ def _pdf(path, text='needle'):
         doc.save(path)
 
 
-def _window(qtbot, tmp_path):
+def _window(qtbot, tmp_path, *, converter_mode="auto"):
     settings = QSettings(str(tmp_path / 'session.ini'), QSettings.Format.IniFormat)
     settings.setValue('appearance/language', 'en')
+    settings.setValue('word/converter_mode', converter_mode)
     window = MainWindow(lambda _: None, settings)
     qtbot.addWidget(window)
     window.show()
     return window
+
+
+def test_legacy_fast_mode_migrates_and_word_settings_cycle_independently(qtbot, tmp_path, monkeypatch):
+    monkeypatch.setattr(word_conversion, "_ooxml_available", lambda: True)
+    window = _window(qtbot, tmp_path, converter_mode="builtin-fast")
+    tab = window.current_tab
+    assert window.converter_mode == "builtin"
+    assert window.builtin_pdf_quality == "fast"
+    assert window.settings.value("word/converter_mode") == "builtin"
+    assert window.settings.value("word/builtin_pdf_quality") == "fast"
+    assert "lower resolution" in tab.converter_quality_button.toolTip()
+
+    tab.converter_button.click()
+    assert window.converter_mode == "auto" and window.builtin_pdf_quality == "fast"
+    tab.converter_button.click()
+    assert window.converter_mode == "office" and not tab.converter_quality_button.isEnabled()
+    tab.converter_button.click()
+    tab.converter_quality_button.click()
+    assert window.converter_mode == "builtin" and window.builtin_pdf_quality == "high"
+    window.close()
 
 
 def test_old_horizontal_splitter_restores_as_stacked_results(qtbot, tmp_path):
@@ -140,7 +161,7 @@ def test_flat_tab_close_button_targets_reordered_folder(qtbot, tmp_path):
 
 
 @pytest.mark.parametrize('theme', ['light', 'dark'])
-def test_inactive_tab_does_not_cover_content_border(qapp, qtbot, tmp_path, theme):
+def test_tabs_overlap_and_keep_the_content_divider(qapp, qtbot, tmp_path, theme):
     apply_application_theme(qapp, theme)
     window = _window(qtbot, tmp_path)
     for name in ('first', 'second', 'third'):
@@ -148,6 +169,7 @@ def test_inactive_tab_does_not_cover_content_border(qapp, qtbot, tmp_path, theme
         folder.mkdir()
         window.open_folder(folder)
     window.tabs.setCurrentIndex(0)
+    qtbot.mouseMove(window.current_tab)
     qtbot.wait(20)
     bar = window.tabs.tabBar()
     pixmap = QPixmap(bar.size())
@@ -158,6 +180,12 @@ def test_inactive_tab_does_not_cover_content_border(qapp, qtbot, tmp_path, theme
         rect = bar.tabRect(index)
         role = QPalette.ColorRole.Highlight if index == 0 else QPalette.ColorRole.Midlight
         assert image.pixelColor(rect.center().x(), rect.bottom()) == bar.palette().color(role)
+    first = bar.tabRect(0)
+    second = bar.tabRect(1)
+    active_fill = image.pixelColor(first.center().x(), first.top() + 4)
+    inactive_fill = image.pixelColor(second.center().x(), second.top() + 4)
+    assert active_fill.lightness() > inactive_fill.lightness()
+    assert image.pixelColor(first.right() + 2, first.bottom()) == bar.palette().color(QPalette.ColorRole.Highlight)
 
 
 def test_preliminary_text_has_no_pages_and_keeps_paragraph_context(tmp_path):
@@ -321,7 +349,7 @@ def test_tabs_search_and_export_concurrently_with_waiting_preview(qtbot, tmp_pat
 
     monkeypatch.setattr(word_conversion, '_cache_root', lambda: tmp_path / 'cache')
     monkeypatch.setattr(word_conversion, 'available_converters', lambda: [('libreoffice', convert)])
-    window = _window(qtbot, tmp_path)
+    window = _window(qtbot, tmp_path, converter_mode="office")
     try:
         first = window.open_folder(folders[0])
         first.pattern_edit.setText('needle')
@@ -371,7 +399,7 @@ def test_pdf_confirmation_removes_false_hits_or_shows_failure(qtbot, tmp_path, m
     monkeypatch.setattr(word_conversion, '_cache_root', lambda: tmp_path / 'cache')
     monkeypatch.setattr(word_conversion, 'available_converters', lambda: [('libreoffice', convert)])
     monkeypatch.setattr(QMessageBox, 'warning', lambda *args: None)
-    window = _window(qtbot, tmp_path)
+    window = _window(qtbot, tmp_path, converter_mode="office")
     tab = window.open_folder(root)
     tab.search_scope = 'word'
     tab.pattern_edit.setText('needle')
@@ -384,6 +412,23 @@ def test_pdf_confirmation_removes_false_hits_or_shows_failure(qtbot, tmp_path, m
         assert 'failed' in tab.file_list.topLevelItem(0).text(1).lower()
         assert 'failure' in tab.preview.waiting_label.text()
         assert tab.preview.busy_indicator.isHidden()
+
+
+@pytest.mark.parametrize(('scope', 'available', 'started'), [
+    ('pdf', True, False), ('word', True, True), ('all', True, True), ('word', False, False),
+])
+def test_direct_renderer_prestarts_only_when_the_scope_needs_it(
+    qtbot, tmp_path, monkeypatch, scope, available, started
+):
+    monkeypatch.setattr(FolderTab, 'PRESTART_DIRECT', True)
+    monkeypatch.setattr('rgpdf.folder_tab.direct_docx_available', lambda: available)
+    window = _window(qtbot, tmp_path)
+    tab = window.open_folder(tmp_path)
+    calls = []
+    monkeypatch.setattr(tab._direct_renderer, 'prestart', lambda **kwargs: calls.append(kwargs))
+    tab.search_scope = scope
+    tab._prestart_direct_renderer()
+    assert calls == ([{'idle_seconds': FolderTab.PRESTART_IDLE_SECONDS}] if started else [])
 
 
 def test_close_queued_tab_cancels_only_its_work(qtbot, tmp_path, monkeypatch):
@@ -404,7 +449,7 @@ def test_close_queued_tab_cancels_only_its_work(qtbot, tmp_path, monkeypatch):
 
     monkeypatch.setattr(word_conversion, '_cache_root', lambda: tmp_path / 'cache')
     monkeypatch.setattr(word_conversion, 'available_converters', lambda: [('libreoffice', convert)])
-    window = _window(qtbot, tmp_path)
+    window = _window(qtbot, tmp_path, converter_mode="office")
     try:
         first = window.open_folder(a)
         first.pattern_edit.setText('needle')

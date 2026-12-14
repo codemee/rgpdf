@@ -37,6 +37,24 @@ class PageText:
     lines: tuple[PageLine, ...]
 
 
+def page_text_from_layout(document) -> PageText:
+    glyphs, lines = [], []
+    start = 0
+    for line in document.text.split("\n"):
+        first = len(glyphs)
+        for offset in range(start, start + len(line)):
+            box = document.character_refs[offset].rectangle
+            if box is not None:
+                glyphs.append(PageGlyph(offset, offset + 1, box))
+        if len(glyphs) > first:
+            bounds = fitz.Rect(glyphs[first].rectangle)
+            for glyph in glyphs[first + 1:]:
+                bounds |= fitz.Rect(glyph.rectangle)
+            lines.append(PageLine(first, len(glyphs), tuple(bounds), (1.0, 0.0)))
+        start += len(line) + 1
+    return PageText(document.text, tuple(glyphs), tuple(lines))
+
+
 def extract_page_text(page: fitz.Page) -> PageText:
     raw = page.get_text("rawdict", flags=fitz.TEXTFLAGS_RAWDICT & ~fitz.TEXT_PRESERVE_IMAGES, sort=True)
     rotation = page.rotation_matrix

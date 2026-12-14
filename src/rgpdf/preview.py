@@ -6,9 +6,10 @@ from __future__ import annotations
 import math
 from pathlib import Path
 import sys
+from threading import Event
 
 import pymupdf as fitz
-from PySide6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QMimeData, QObject, QRunnable, QThreadPool, QTimer, Qt, Signal, Slot
+from PySide6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QMimeData, QObject, QRectF, QRunnable, QThreadPool, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -27,11 +28,13 @@ from rgpdf.busy_indicator import BusyIndicator
 from rgpdf.i18n import translate
 from rgpdf.models import TextMatch
 from rgpdf.pdf_passwords import PdfPasswords
-from rgpdf.preview_text import PageText, SelectablePageLabel, extract_page_text, merge_page_texts
+from rgpdf.preview_text import PageText, SelectablePageLabel, extract_page_text, merge_page_texts, page_text_from_layout
+from rgpdf.word_conversion import ConversionCancelled, WordConversionError
 
 
 class PreviewRenderSignals(QObject):
     finished = Signal(int, object, int, float, object)
+    cached = Signal(int, object, int, float, object)
     failed = Signal(int)
 
 
@@ -88,6 +91,7 @@ class PreviewRenderWorker(QRunnable):
         trim_box: bool = False,
         layout_mode: str = "single",
         background: str = "#ffffff",
+        native=None,
     ) -> None:
         super().__init__()
         self.request_id = request_id
@@ -104,10 +108,15 @@ class PreviewRenderWorker(QRunnable):
         self.trim_box = trim_box
         self.layout_mode = layout_mode
         self.background = background
+        self.native = native
+        self.cancel_event = Event()
         self.signals = PreviewRenderSignals()
 
     @Slot()
     def run(self) -> None:
+        if self.native is not None:
+            self._render_docx()
+            return
         try:
             with fitz.open(self.path) as document:
                 if document.needs_pass and (self.password is None or not document.authenticate(self.password)):
@@ -189,6 +198,78 @@ class PreviewRenderWorker(QRunnable):
             self.password = None
         self.signals.finished.emit(self.request_id, image, page_count, zoom, page_text)
 
+    def _render_docx(self):
+        native = self.native
+        provisional = native.provisional is not None
+        try:
+            if provisional:
+                index, frame = native.provisional
+                base = QImage.fromData(frame.png, "PNG")
+                sizes = {index: (base.width() / 1.5, base.height() / 1.5)}
+                slots = [(index, 0)]
+            else:
+                slots = spread_slots(self.page_index, native.page_count, self.layout_mode)
+                sizes = {index: native.sizes[index] for index, _ in slots}
+            paired = not provisional and self.layout_mode != "single"
+            slot_width = max(width for width, _ in sizes.values())
+            total_width = slot_width * (2 if paired else 1)
+            total_height = max(height for _, height in sizes.values())
+            zoom = self.zoom
+            if self.fit_page:
+                zoom = min(self.available_width / total_width, self.available_height / total_height)
+            elif self.fit_width:
+                zoom = min(3.0, max(0.35, max(200, self.available_width) / total_width))
+            placements = {}
+            for index, slot in slots:
+                width, height = sizes[index]
+                x = 0 if not paired else slot_width - width if slot == 0 else slot_width
+                y = (total_height - height) / 2 if paired else 0
+                placements[index] = (x, y, width, height)
+            canvas_size = (max(1, math.ceil(total_width * zoom)), max(1, math.ceil(total_height * zoom)))
+            if provisional:
+                frames = {index: frame}
+            else:
+                dpr = min(3.0, max(1.0, math.ceil(zoom * 2) / 2))
+                cached = native.cached_pages(sizes, self.cancel_event)
+                if len(cached) == len(sizes) and (self.fit_width or self.fit_page):
+                    frames = cached
+                else:
+                    if cached and (len(cached) < len(sizes) or any(page.dpr < dpr for page in cached.values())):
+                        available = {index: placements[index] for index in cached}
+                        image, text = self._compose_docx(cached, available, canvas_size, zoom)
+                        self.signals.cached.emit(self.request_id, image, native.page_count, zoom, text)
+                    frames = native.render(sizes, dpr, self.cancel_event)
+            image, text = self._compose_docx(frames, placements, canvas_size, zoom)
+            self.signals.finished.emit(self.request_id, image, native.page_count, zoom, text)
+        except (ConversionCancelled, WordConversionError, OSError, ValueError, IndexError):
+            self.signals.failed.emit(self.request_id)
+
+    def _compose_docx(self, frames, placements, canvas_size, zoom):
+        image = QImage(*canvas_size, QImage.Format.Format_RGB888)
+        image.fill(QColor(self.background))
+        color = QColor(self.highlight_color)
+        color.setAlpha(105)
+        texts = []
+        with QPainter(image) as painter:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            for index, (x, y, width, height) in placements.items():
+                page = frames[index]
+                raster = QImage.fromData(page.png, "PNG")
+                if raster.isNull():
+                    raise ValueError("DOCX preview image is invalid.")
+                painter.drawImage(QRectF(x * zoom, y * zoom, width * zoom, height * zoom), raster)
+                shape = QPainterPath()
+                shape.setFillRule(Qt.FillRule.WindingFill)
+                for highlight in self.match.highlights:
+                    if highlight.page_index == index:
+                        for left, top, right, bottom in highlight.rectangles:
+                            shape.addRect((x + left) * zoom, (y + top) * zoom,
+                                          (right - left) * zoom, (bottom - top) * zoom)
+                painter.fillPath(shape, color)
+                if page.text is not None:
+                    texts.append((page_text_from_layout(page.text), x, y))
+        return image, merge_page_texts(texts) if texts else None
+
 
 class PdfPreview(QWidget):
     rendered = Signal()
@@ -198,6 +279,7 @@ class PdfPreview(QWidget):
         super().__init__(parent)
         self.setObjectName("pdfPreview")
         self._passwords = passwords
+        self._native = None
         self._path: Path | None = None
         self._match: TextMatch | None = None
         self._page_index = 0
@@ -331,6 +413,9 @@ class PdfPreview(QWidget):
             self._render()
 
     def clear(self) -> None:
+        for worker in self._workers.values():
+            if worker.native is not None:
+                worker.cancel_event.set()
         self._displayed_page = None
         self._last_render_key = None
         self.loading_overlay.hide()
@@ -341,6 +426,7 @@ class PdfPreview(QWidget):
         self._request_id += 1
         self._resize_timer.stop()
         self._path = None
+        self._native = None
         self._match = None
         self._page_index = 0
         self._page_count = 0
@@ -372,35 +458,39 @@ class PdfPreview(QWidget):
         self._update_page_label()
         self._render()
 
-    def show_match(self, path: str, match: TextMatch, page: int | None = None) -> None:
-        self.match_shown.emit(path, match)
+    def show_match(self, path: str, match: TextMatch, page: int | None = None, *, native=None) -> None:
         if self._presentation_mode and self._page_ready and self._path is not None:
             # Swap pages in place: keep the current image on screen until the new
             # one is ready instead of blanking and flashing a loading overlay.
             self._path = Path(path)
             self._match = match
+            self._native = native
             self._page_index = match.start_page if page is None else page
             self._fit_width, self._fit_page = False, True
             self._update_controls()
             self._update_page_label()
             self._render()
+            self.match_shown.emit(path, match)
             return
-        if self._path == Path(path) and self._match == match:
+        if self._path == Path(path) and self._match == match and self._native is native:
             if self._page_index != match.start_page:
                 self._page_index = match.start_page
                 self._update_controls()
                 self._update_page_label()
                 self._render()
+            self.match_shown.emit(path, match)
             return
         self.clear()
         self._path = Path(path)
         self._match = match
+        self._native = native
         self._page_index = match.start_page if page is None else page
         self._fit_width = not self._presentation_mode
         self._fit_page = self._presentation_mode
         self._update_controls()
         self._update_page_label()
         self._render()
+        self.match_shown.emit(path, match)
 
     def eventFilter(self, watched, event) -> bool:
         if (watched is self.scroll_area.viewport() and event.type() == QEvent.Type.Resize
@@ -432,6 +522,8 @@ class PdfPreview(QWidget):
             super().keyPressEvent(event)
 
     def _move_page(self, delta: int) -> None:
+        if self._native is not None and self._native.provisional is not None:
+            return
         target = spread_neighbor(self._page_index, delta, self._layout_mode)
         if 0 <= target < self._page_count:
             self._page_index = target
@@ -454,7 +546,7 @@ class PdfPreview(QWidget):
         self._fit_width = False
         self._fit_page = False
         # PDF units are 1/72 inch; Qt widget dimensions use logical pixels.
-        self._zoom = self.logicalDpiX() / 72.0
+        self._zoom = self.logicalDpiX() / (96.0 if self._native else 72.0)
         self._render()
 
     def _fit_entire_page(self, *, defer: bool = False) -> None:
@@ -479,7 +571,8 @@ class PdfPreview(QWidget):
         if self._path is None or self._match is None:
             return
         self._resize_timer.stop()
-        self._page_index = spread_start(self._page_index, self._layout_mode)
+        if self._native is None or self._native.provisional is None:
+            self._page_index = spread_start(self._page_index, self._layout_mode)
         viewport = self.scroll_area.viewport()
         size = self.scroll_area.maximumViewportSize() if self._fit_page else viewport.size()
         available_width = max(1, size.width() - 24)
@@ -527,8 +620,10 @@ class PdfPreview(QWidget):
             trim_box=self.trim_box_button.isChecked(),
             layout_mode=self._layout_mode,
             background=self.palette().color(QPalette.ColorRole.Window).name(),
+            native=self._native,
         )
         worker.signals.finished.connect(self._render_finished)
+        worker.signals.cached.connect(self._show_render)
         worker.signals.failed.connect(self._render_failed)
         self._workers[request_id] = worker
         self._thread_pool.start(worker)
@@ -537,8 +632,14 @@ class PdfPreview(QWidget):
         self, request_id: int, image: QImage, page_count: int, zoom: float, page_text: PageText
     ) -> None:
         self._workers.pop(request_id, None)
+        if self._show_render(request_id, image, page_count, zoom, page_text):
+            self.rendered.emit()
+
+    def _show_render(
+        self, request_id: int, image: QImage, page_count: int, zoom: float, page_text: PageText | None
+    ) -> bool:
         if request_id != self._request_id:
-            return
+            return False
         self._page_count = page_count
         self._displayed_page = (self._path, self._page_index)
         self.loading_overlay.hide()
@@ -549,7 +650,7 @@ class PdfPreview(QWidget):
         self.image_label.set_page_text(page_text, zoom)
         self._update_controls()
         self._update_page_label()
-        self.rendered.emit()
+        return True
 
     def _render_failed(self, request_id: int) -> None:
         self._workers.pop(request_id, None)
@@ -598,6 +699,9 @@ class PdfPreview(QWidget):
         if self._path is None:
             self.page_label.clear()
             return
+        if self._native is not None and self._native.provisional is not None:
+            self.page_label.setText(translate(self._language, "provisional_page", page=self._page_index + 1))
+            return
         slots = spread_slots(self._page_index, self._page_count or self._page_index + 2, self._layout_mode)
         pages = [number + 1 for number, _ in slots]
         page = pages[0] if len(pages) == 1 else f"{pages[0]}–{pages[-1]}"
@@ -615,6 +719,7 @@ class PdfPreview(QWidget):
         self.previous_button.setEnabled(
             has_page and self._page_count > 0 and spread_neighbor(self._page_index, -1, self._layout_mode) >= 0
             and spread_start(self._page_index, self._layout_mode) > 0
+            and not (self._native and self._native.provisional)
         )
         self.next_button.setEnabled(
             has_page and spread_neighbor(self._page_index, 1, self._layout_mode) < self._page_count
@@ -623,7 +728,7 @@ class PdfPreview(QWidget):
         self.zoom_in_button.setEnabled(has_page)
         self.fit_button.setEnabled(has_page)
         self.fit_page_button.setEnabled(has_page)
-        self.trim_box_button.setEnabled(has_page)
+        self.trim_box_button.setEnabled(has_page and self._native is None)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)

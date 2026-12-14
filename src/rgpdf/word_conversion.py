@@ -66,6 +66,20 @@ def _libreoffice_executable() -> Path | None:
     return next((path for path in candidates if path.is_file()), None)
 
 
+def office_converter_available() -> bool:
+    if sys.platform == "win32":
+        import winreg
+
+        # pywin32 can be installed even when Word itself is absent.
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"Word.Application\CLSID") as key:
+                if winreg.QueryValueEx(key, None)[0]:
+                    return True
+        except OSError:
+            pass
+    return _libreoffice_executable() is not None
+
+
 class _WordConverter:
     """Own a lazy Word application on the calling search thread."""
 
@@ -256,8 +270,11 @@ class _OoxmlConverter:
                 if self._process is not None:
                     self._schedule_idle_close()
 
-    def prestart(self) -> None:
-        """Launch the worker without waiting for it; the first convert() then only waits for what is left."""
+    def prestart(self, idle_seconds: float | None = None) -> None:
+        """Launch the worker without waiting for it; the first convert() then only waits for what is left.
+
+        `idle_seconds` overrides how long the unused worker is kept before it shuts down again.
+        """
         with self._lock:
             if self._busy or (self._process is not None and self._process.poll() is None):
                 return
@@ -265,7 +282,7 @@ class _OoxmlConverter:
                 self._spawn()
             except OSError:
                 return  # convert() will report the failure
-            self._schedule_idle_close()
+            self._schedule_idle_close(idle_seconds)
 
     def close(self) -> None:
         with self._lock:
@@ -385,9 +402,9 @@ class _OoxmlConverter:
             self._stderr = None
 
     # --- idle shutdown ---
-    def _schedule_idle_close(self) -> None:
+    def _schedule_idle_close(self, seconds: float | None = None) -> None:
         self._cancel_idle_timer()
-        self._idle_timer = threading.Timer(self.IDLE_SECONDS, self._close_if_idle)
+        self._idle_timer = threading.Timer(seconds or self.IDLE_SECONDS, self._close_if_idle)
         self._idle_timer.daemon = True
         self._idle_timer.start()
 
@@ -437,11 +454,13 @@ OOXML_FAST_NAME = "ooxml-fast-r2"
 # renderer; "office" never uses the built-in one; "builtin" uses only the built-in one.
 CONVERTER_MODES = ("auto", "office", "builtin", "builtin-fast")
 _converter_mode = "auto"
+_builtin_pdf_quality = "high"
 
 
-def set_converter_mode(mode: str) -> None:
-    global _converter_mode
+def set_converter_mode(mode: str, *, quality: str = "high") -> None:
+    global _converter_mode, _builtin_pdf_quality
     _converter_mode = mode if mode in CONVERTER_MODES else "auto"
+    _builtin_pdf_quality = "fast" if quality == "fast" or mode == "builtin-fast" else "high"
 
 
 def converter_mode() -> str:
@@ -449,13 +468,12 @@ def converter_mode() -> str:
 
 
 def _converter_names() -> tuple[str, ...]:
-    if _converter_mode == "builtin":
-        return (OOXML_NAME,)
-    if _converter_mode == "builtin-fast":
-        return (OOXML_FAST_NAME,)
+    builtin = OOXML_FAST_NAME if _builtin_pdf_quality == "fast" or _converter_mode == "builtin-fast" else OOXML_NAME
+    if _converter_mode in ("builtin", "builtin-fast"):
+        return (builtin,)
     if _converter_mode == "office":
         return ("microsoft-word", "libreoffice")
-    return ("microsoft-word", "libreoffice", OOXML_NAME)
+    return ("microsoft-word", "libreoffice", builtin)
 
 
 def available_converters() -> list[Converter]:
