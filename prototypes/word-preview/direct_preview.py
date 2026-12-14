@@ -5,6 +5,7 @@
 import base64
 import json
 import mimetypes
+import os
 import sys
 from pathlib import Path
 from time import perf_counter
@@ -327,6 +328,14 @@ def main():
     args = parser.parse_args()
     if args.path and (args.path.suffix.lower() != ".docx" or not args.path.is_file()):
         parser.error("Please specify an existing .docx file.")
+    # The Qt widget shows page images, so its WebEngine page is always hidden.
+    # Keep Chromium from throttling DOCX layout and page rendering in this process.
+    flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    for option in ("--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                   "--disable-backgrounding-occluded-windows"):
+        if option not in flags.split():
+            flags = f"{flags} {option}".strip()
+    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = flags
     register_scheme()
     app = QApplication([sys.argv[0]])
     view = Preview(args.path, args.pattern)
