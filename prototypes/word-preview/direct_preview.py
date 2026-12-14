@@ -18,7 +18,7 @@ from PySide6.QtWebEngineCore import (
 )
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget,
+    QListWidget, QPushButton, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
 
 from rgpdf.models import CharacterRef, ExtractedDocument, SearchOptions
@@ -149,6 +149,7 @@ class Preview(QWidget):
         self.page_label = QLabel()
         self.status = QLabel("啟動排版引擎…")
         self.status.setWordWrap(True)
+        self.status.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.results = QListWidget()
         self.results.currentRowChanged.connect(self.select_match)
         self.canvas = QLabel()
@@ -167,7 +168,7 @@ class Preview(QWidget):
         layout = QVBoxLayout(self)
         layout.addLayout(toolbar)
         layout.addWidget(self.status)
-        layout.addWidget(splitter)
+        layout.addWidget(splitter, stretch=1)
         self.controls()
 
         self.assets = Assets(self)
