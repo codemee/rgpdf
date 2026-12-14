@@ -4,20 +4,13 @@
 
 import base64
 import json
-import mimetypes
-import os
 import sys
 from pathlib import Path
 from threading import Event
 from time import perf_counter
 
-from PySide6.QtCore import QByteArray, QFile, QIODevice, QObject, QRectF, QThreadPool, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QProcess, QRectF, QThreadPool, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QPainter, QPixmap
-from PySide6.QtWebChannel import QWebChannel
-from PySide6.QtWebEngineCore import (
-    QWebEnginePage, QWebEngineProfile, QWebEngineUrlRequestInterceptor,
-    QWebEngineUrlRequestJob, QWebEngineUrlScheme, QWebEngineUrlSchemeHandler,
-)
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QPushButton, QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
@@ -25,83 +18,13 @@ from PySide6.QtWidgets import (
 
 from direct_docx_index import extract_pages
 from rgpdf.models import SearchOptions
-from rgpdf.ooxml_worker import ASSET_DIR
 from rgpdf.search import SearchInputError, SearchTimedOut, compile_pattern, find_matches
 from rgpdf.word_conversion import ConversionCancelled
 from rgpdf.word_text import preliminary_document
 
 
-SCHEME = b"rgpdf-docx"
 ROOT = Path(__file__).resolve().parent
 PAGE_DPR = 1.5
-
-
-class LocalRequests(QWebEngineUrlRequestInterceptor):
-    def interceptRequest(self, info):
-        if info.requestUrl().scheme() != SCHEME.decode():
-            info.block(True)
-
-
-class Assets(QWebEngineUrlSchemeHandler):
-    source = None
-
-    def requestStarted(self, job):
-        route = job.requestUrl().path()
-        if route == "/qwebchannel.js":
-            asset = ":/qtwebchannel/qwebchannel.js"
-        elif route == "/direct_preview.html":
-            asset = str(ROOT / "direct_preview.html")
-        elif route == "/input.docx" and self.source is not None:
-            asset = str(self.source)
-        elif route.startswith("/dist/"):
-            dist = (ASSET_DIR / "dist").resolve()
-            path = (dist / route.removeprefix("/dist/")).resolve()
-            asset = str(path) if dist in path.parents else ""
-        else:
-            asset = ""
-        if not asset or not (device := QFile(asset, job)).open(QIODevice.OpenModeFlag.ReadOnly):
-            job.fail(QWebEngineUrlRequestJob.Error.UrlNotFound)
-            return
-        mime = {".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm",
-                ".html": "text/html; charset=utf-8"}.get(Path(asset).suffix)
-        mime = mime or mimetypes.guess_type(asset)[0] or "application/octet-stream"
-        job.reply(QByteArray(mime.encode("ascii")), device)
-
-
-class Bridge(QObject):
-    def __init__(self, view):
-        super().__init__(view)
-        self.view = view
-
-    @Slot()
-    def ready(self):
-        self.view.open_button.setEnabled(True)
-        self.view.status.setText("請選擇 DOCX")
-        if self.view.initial_path:
-            self.view.open_path(self.view.initial_path)
-
-    @Slot(str, float, float)
-    def indexed(self, data, layout_ms, runs_ms):
-        self.view.indexed(data, layout_ms, runs_ms)
-
-    @Slot(int, str)
-    def partial(self, revision, data):
-        self.view.partial(revision, data)
-
-    @Slot(int, int, str)
-    def partialRendered(self, revision, request, image):
-        self.view.partial_rendered(revision, request, image)
-
-    @Slot(int, str, float)
-    def rendered(self, page, image, elapsed_ms):
-        self.view.rendered(page, image, elapsed_ms)
-
-    @Slot(str)
-    def failed(self, message):
-        self.view.stop_text_search()
-        self.view.clear_partial()
-        self.view.finish_page()
-        self.view.status.setText(message)
 
 
 class Preview(QWidget):
@@ -166,23 +89,56 @@ class Preview(QWidget):
         layout.addWidget(splitter, stretch=1)
         self.controls()
 
-        self.assets = Assets(self)
-        self.profile = QWebEngineProfile(self)
-        self.profile.setUrlRequestInterceptor(LocalRequests(self.profile))
-        self.profile.installUrlSchemeHandler(SCHEME, self.assets)
-        self.engine = QWebEnginePage(self.profile, self)
-        self.channel = QWebChannel(self.engine)
-        self.channel.registerObject("preview", Bridge(self))
-        self.engine.setWebChannel(self.channel)
-        self.engine.loadFinished.connect(self.engine_loaded)
-        self.engine.renderProcessTerminated.connect(
-            lambda *_: self.status.setText("排版引擎已停止，請重新開啟原型。")
-        )
-        self.engine.load(QUrl("rgpdf-docx:/direct_preview.html"))
+        self.source = None
+        self.closing = False
+        self.worker = QProcess(self)
+        self.worker.readyReadStandardOutput.connect(self.read_worker)
+        self.worker.finished.connect(self.worker_stopped)
+        self.worker.errorOccurred.connect(self.worker_error)
+        self.events = {
+            "ready": self.worker_ready, "partial": self.partial, "image": self.partial_rendered,
+            "complete": self.indexed, "rendered": self.rendered, "error": self.render_failed,
+        }
+        self.worker.start(sys.executable, [str(ROOT / "probe_native_webview.py"), "--worker"])
 
-    def engine_loaded(self, ok):
-        if not ok:
-            self.status.setText("無法載入 DOCX 排版引擎。")
+    def read_worker(self):
+        while self.worker.canReadLine():
+            line = bytes(self.worker.readLine())
+            try:
+                event, *args = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            if event in self.events:
+                self.events[event](*args)
+
+    def worker_ready(self, renderer):
+        backend = {"edgechromium": "WebView2", "wkwebview": "WKWebView"}[renderer]
+        self.setWindowTitle(f"rgPDF · DOCX 直接搜尋實驗 · {backend}")
+        self.open_button.setEnabled(True)
+        self.status.setText("請選擇 DOCX")
+        if self.initial_path:
+            self.open_path(self.initial_path)
+
+    def worker_stopped(self, *_):
+        if not self.closing:
+            detail = bytes(self.worker.readAllStandardError()).decode("utf-8", errors="replace").strip()
+            self.worker_error()
+            if detail:
+                self.status.setText(detail.splitlines()[-1])
+
+    def worker_error(self, *_):
+        if not self.closing:
+            self.render_failed("系統 WebView 已停止，請重新開啟原型。")
+            self.open_button.setEnabled(False)
+
+    def render_failed(self, message):
+        self.stop_text_search()
+        self.clear_partial()
+        self.finish_page()
+        self.status.setText(message)
+
+    def send(self, *args):
+        self.worker.write((json.dumps(args) + "\n").encode("ascii"))
 
     def choose_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "開啟 DOCX", filter="Word (*.docx)")
@@ -193,7 +149,7 @@ class Preview(QWidget):
         self.stop_text_search()
         self.clear_partial()
         self.early_timing = ""
-        self.assets.source = path.resolve()
+        self.source = path.resolve()
         self.open_started = perf_counter()
         self.document = None
         self.matches = ()
@@ -208,10 +164,16 @@ class Preview(QWidget):
         self.status.setText(f"正在排版 {path.name}…")
         if self.pattern.text():
             self.search()
-        self.engine.runJavaScript("window.openDocx()")
+        self.send("open", str(self.source))
 
     def closeEvent(self, event):
+        self.closing = True
         self.stop_text_search()
+        if self.worker.state() != QProcess.ProcessState.NotRunning:
+            self.worker.closeWriteChannel()
+            if not self.worker.waitForFinished(3000):
+                self.worker.kill()
+                self.worker.waitForFinished(1000)
         super().closeEvent(event)
 
     def stop_text_search(self):
@@ -223,7 +185,7 @@ class Preview(QWidget):
         self.stop_text_search()
         self.early_timing = ""
         self.results.clear()
-        path = self.assets.source
+        path = self.source
         self.status.setText(f"正在讀取文字與排版 {path.name}…")
         try:
             compiled = compile_pattern(options)
@@ -274,7 +236,7 @@ class Preview(QWidget):
         if preview_timing:
             self.timing = f"{preview_timing} · {self.timing}"
         self.finish_page()
-        self.status.setText(f"{self.assets.source.name} · {self.timing}")
+        self.status.setText(f"{self.source.name} · {self.timing}")
         if self.pattern.text():
             self.search()
         elif self.document.page_count:
@@ -284,7 +246,7 @@ class Preview(QWidget):
         if not self.busy and self.document is None:
             return
         start = perf_counter()
-        options = SearchOptions(self.assets.source.parent, self.pattern.text(), use_regex=self.regex.isChecked())
+        options = SearchOptions(self.source.parent, self.pattern.text(), use_regex=self.regex.isChecked())
         if self.document is None:
             self.clear_partial(keep_index=True)
             self.start_text_search(options)
@@ -328,7 +290,7 @@ class Preview(QWidget):
         self.partial_document = extract_pages(json.loads(data))
         if self.partial_visible or not self.pattern.text():
             return
-        options = SearchOptions(self.assets.source.parent, self.pattern.text(), use_regex=self.regex.isChecked())
+        options = SearchOptions(self.source.parent, self.pattern.text(), use_regex=self.regex.isChecked())
         try:
             self.search_partial(compile_pattern(options), options.regex_timeout_seconds)
         except SearchInputError:
@@ -344,10 +306,8 @@ class Preview(QWidget):
         if matches:
             self.partial_match = matches[0]
             self.partial_request += 1
-            self.engine.runJavaScript(
-                f"window.renderDocxPage({self.partial_match.start_page}, {PAGE_DPR}, "
-                f"{self.partial_revision}, {self.partial_request})"
-            )
+            self.send("render", self.partial_match.start_page, PAGE_DPR,
+                      self.partial_revision, self.partial_request)
 
     def partial_rendered(self, revision, request, encoded):
         if (self.document is not None or revision != self.partial_revision
@@ -377,7 +337,7 @@ class Preview(QWidget):
             return
         self.busy = True
         self.controls()
-        self.engine.runJavaScript(f"window.renderDocxPage({page}, {PAGE_DPR})")
+        self.send("render", page, PAGE_DPR)
 
     def rendered(self, page, image, elapsed_ms):
         self.image = QPixmap()
@@ -433,13 +393,6 @@ class Preview(QWidget):
             self.page_label.setText(f"{self.page + 1} / {count}" if count else "")
 
 
-def register_scheme():
-    scheme = QWebEngineUrlScheme(SCHEME)
-    scheme.setSyntax(QWebEngineUrlScheme.Syntax.Path)
-    scheme.setFlags(QWebEngineUrlScheme.Flag.SecureScheme | QWebEngineUrlScheme.Flag.FetchApiAllowed)
-    QWebEngineUrlScheme.registerScheme(scheme)
-
-
 def main():
     import argparse
 
@@ -449,15 +402,6 @@ def main():
     args = parser.parse_args()
     if args.path and (args.path.suffix.lower() != ".docx" or not args.path.is_file()):
         parser.error("Please specify an existing .docx file.")
-    # The Qt widget shows page images, so its WebEngine page is always hidden.
-    # Keep Chromium from throttling DOCX layout and page rendering in this process.
-    flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
-    for option in ("--disable-background-timer-throttling", "--disable-renderer-backgrounding",
-                   "--disable-backgrounding-occluded-windows"):
-        if option not in flags.split():
-            flags = f"{flags} {option}".strip()
-    os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = flags
-    register_scheme()
     app = QApplication([sys.argv[0]])
     view = Preview(args.path, args.pattern)
     view.show()

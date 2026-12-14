@@ -45,7 +45,7 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 
 ## DOCX 直接預覽實驗
 
-在專案根目錄執行 `uv run python prototypes/word-preview/direct_preview.py`。獨立的 Qt 視窗可開啟一份 DOCX，使用與 rgPDF 相同的 Python regex 引擎搜尋排版後的文字，只繪製目前查看的頁面並標示命中。畫面會顯示開啟、索引、搜尋及繪製耗時。頁碼由隨附的 DOCX 引擎決定，原型對換行的判定可能與 PDF 搜尋結果不同。
+在專案根目錄執行 `uv run --extra builtin-word python prototypes/word-preview/direct_preview.py`。獨立的 Qt 視窗透過 pywebview 子程序使用系統 WebView，Windows 為 WebView2，macOS 為 WKWebView。它可開啟一份 DOCX，使用與 rgPDF 相同的 Python regex 引擎搜尋排版後的文字，只繪製目前查看的頁面並標示命中。畫面會顯示開啟、索引、搜尋及繪製耗時。頁碼由隨附的 DOCX 引擎決定，原型對換行的判定可能與 PDF 搜尋結果不同。
 
 排版期間可先搜尋 DOCX 文字，顯示初步命中。已排出的頁面若有命中，就能先預覽，並顯示暫定頁碼與標示。整份文件排版完成後，會以完整的結果取代初步結果。排版引擎會決定可見文字與閱讀順序，所以兩階段的命中數可能不同。
 

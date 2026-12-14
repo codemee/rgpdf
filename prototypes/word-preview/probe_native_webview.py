@@ -73,6 +73,9 @@ class Bridge:
     def indexed(self, pages, layout_ms, runs_ms):
         self._events.put(("complete", pages, layout_ms, runs_ms))
 
+    def rendered(self, page, image, elapsed_ms):
+        self._events.put(("rendered", page, image, elapsed_ms))
+
     def failed(self, message):
         self._events.put(("error", message))
 
@@ -122,17 +125,45 @@ def verify(window, bridge, options):
             return
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("docx", type=Path)
-    parser.add_argument("pattern")
-    args = parser.parse_args()
-    source = args.docx.resolve()
-    if not source.is_file() or source.suffix.lower() != ".docx":
-        parser.error("Provide an existing DOCX with a search term on an early page.")
+def run_interactive(window, bridge, source):
+    if bridge._events.get(timeout=30) != ("ready",):
+        raise RuntimeError("The web view did not initialize.")
+
+    def read_commands():
+        for line in sys.stdin:
+            bridge._events.put(("command", line))
+        bridge._events.put(("stop",))
+
+    print(json.dumps(["ready", webview.guilib.renderer]), flush=True)
+    Thread(target=read_commands, daemon=True).start()
+    while True:
+        kind, *data = bridge._events.get()
+        if kind == "stop":
+            return
+        if kind != "command":
+            print(json.dumps([kind, *data]), flush=True)
+            continue
+        try:
+            command, *params = json.loads(data[0])
+            if command == "open":
+                path = Path(params[0]).resolve(strict=True)
+                if path.suffix.lower() != ".docx" or not path.is_file():
+                    raise ValueError("An existing DOCX is required.")
+                source["path"] = path
+                window.run_js("window.openDocx()")
+            elif command == "render":
+                arguments = ", ".join(json.dumps(value) for value in params)
+                window.run_js(f"window.renderDocxPage({arguments})")
+            else:
+                raise ValueError(f"Unknown command: {command}")
+        except (OSError, ValueError) as error:
+            print(json.dumps(["error", str(error)]), flush=True)
+
+
+def serve_native(source_path, task):
     guis = {"win32": "edgechromium", "darwin": "cocoa"}
     if sys.platform not in guis:
-        parser.error("This probe supports the system web views on Windows and macOS.")
+        raise RuntimeError("The native DOCX renderer supports Windows and macOS.")
     if sys.platform == "win32":
         switches = ("--disable-background-timer-throttling --disable-renderer-backgrounding "
                     "--disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion")
@@ -140,7 +171,8 @@ def main():
         os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"{existing} {switches}".strip()
     mimetypes.add_type("application/wasm", ".wasm")
     mimetypes.add_type("text/javascript", ".mjs")
-    handler = type("ProbeHandler", (Handler,), {"current_source": {"path": source}})
+    source = {"path": source_path}
+    handler = type("ProbeHandler", (Handler,), {"current_source": source})
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=str(ASSET_DIR))) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         bridge = Bridge()
@@ -157,8 +189,7 @@ def main():
                 expected = {"win32": "edgechromium", "darwin": "wkwebview"}[sys.platform]
                 if renderer != expected or any(name.startswith("PySide6.QtWebEngine") for name in sys.modules):
                     raise RuntimeError(f"Expected the native web view without Qt WebEngine, got {renderer}.")
-                print(f"Renderer: {renderer}", flush=True)
-                verify(window, bridge, SearchOptions(source.parent, args.pattern))
+                task(window, bridge, source)
                 result = 0
             except Empty:
                 print("Timed out waiting for the system web view.", file=sys.stderr)
@@ -172,6 +203,25 @@ def main():
         finally:
             server.shutdown()
     return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("docx", type=Path, nargs="?")
+    parser.add_argument("pattern", nargs="?")
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.worker:
+        return serve_native(None, run_interactive)
+    if not args.docx or not args.pattern or not args.docx.is_file() or args.docx.suffix.lower() != ".docx":
+        parser.error("Provide an existing DOCX with a search term on an early page.")
+    source = args.docx.resolve()
+
+    def probe(window, bridge, _source):
+        print(f"Renderer: {webview.guilib.renderer}", flush=True)
+        verify(window, bridge, SearchOptions(source.parent, args.pattern))
+
+    return serve_native(source, probe)
 
 
 if __name__ == "__main__":
