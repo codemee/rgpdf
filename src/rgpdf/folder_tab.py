@@ -256,6 +256,11 @@ class FolderTab(QWidget):
             row.addWidget(button)
             label = QLabel()
             label.setWordWrap(True)
+            if key == "converter":
+                self.settings_converter_row = row
+                margins = panel_layout.contentsMargins()
+                label.setFixedWidth(self.settings_panel.width() - margins.left() - margins.right()
+                                    - button.width() - row.spacing())
             self.settings_panel_labels[key] = label
             row.addWidget(label, 1)
             panel_layout.addLayout(row)
@@ -267,9 +272,9 @@ class FolderTab(QWidget):
         self.version_label.setObjectName("settingsPanelVersion")
         self.version_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         panel_layout.addWidget(self.version_label)
-        panel_action = QWidgetAction(self.settings_menu)
-        panel_action.setDefaultWidget(self.settings_panel)
-        self.settings_menu.addAction(panel_action)
+        self.settings_panel_action = QWidgetAction(self.settings_menu)
+        self.settings_panel_action.setDefaultWidget(self.settings_panel)
+        self.settings_menu.addAction(self.settings_panel_action)
         self.more_button.clicked.connect(self._show_settings_panel)
 
         self.highlight_panel = QFrame()
@@ -398,12 +403,28 @@ class FolderTab(QWidget):
         self.overflow_button.setToolTip(self.t("more_tools"))
         self.settings_panel_labels["language"].setText(self.language_button.toolTip())
         self.settings_panel_labels["theme"].setText(self.theme_button.toolTip())
-        self.settings_panel_labels["converter"].setText(self.converter_button.toolTip())
         builtin_available = self.host.builtin_converter_available
+        note = self.t("converter_layout_note") if builtin_available and self.host.converter_mode != "office" else ""
+        converter_text = self.converter_button.toolTip()
+        if note:
+            converter_text += "\n" + note
+        converter_label = self.settings_panel_labels["converter"]
+        converter_label.setText(converter_text)
+        converter_label.setMinimumHeight(0)
+        converter_label.setMinimumHeight(converter_label.heightForWidth(converter_label.width()))
+        self.converter_button.setAccessibleDescription(note)
         self.converter_button.setVisible(builtin_available)
         self.settings_panel_labels["converter"].setVisible(builtin_available)
         state = self.t("enabled" if self.context_menu_button.isChecked() else "disabled")
         self.settings_panel_labels["context"].setText(f"{self.t('context_title')}：{state}")
+        # Refresh the menu's cached widget-action geometry after the text wraps.
+        layout = self.settings_panel.layout()
+        self.settings_converter_row.invalidate()
+        layout.invalidate()
+        self.settings_panel.setFixedHeight(layout.minimumSize().height())
+        self.settings_panel_action.setText(converter_text)
+        if self.settings_menu.isVisible():
+            self.settings_menu.adjustSize()
 
     TOOL_SEPARATOR_WIDTH = 6  # Matches the toolbar's ::separator metrics.
 
