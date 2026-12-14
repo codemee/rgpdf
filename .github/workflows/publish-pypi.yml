@@ -20,6 +20,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+      - name: Verify the checked-in DOCX renderer
+        run: python scripts/vendor_ooxml.py check --strict
       - id: version
         name: Match package version to tag
         shell: python
@@ -82,6 +84,7 @@ jobs:
           Expand-Archive -LiteralPath "dist\rgpdf-${{ needs.validate.outputs.version }}-windows-x86_64.zip" -DestinationPath $expanded
           if ((Get-Item -LiteralPath (Join-Path $expanded 'rgPDF')).Name -cne 'rgPDF') { throw 'ZIP application folder must be named rgPDF' }
           ./scripts/test-windows-startup.ps1 -Binary (Join-Path $expanded 'rgPDF\rgpdf.exe')
+          uv run --frozen --extra builtin-word python scripts/check_docx_renderer.py --binary (Join-Path $expanded 'rgPDF\rgpdf.exe')
       - name: Upload Windows assets directly to the draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -112,6 +115,9 @@ jobs:
         run: xcrun vtool -show-build dist/rgpdf.app/Contents/MacOS/rgpdf
       - name: Smoke test App
         run: uv run --frozen --extra builtin-word python scripts/test_macos_startup.py dist/rgpdf.app/Contents/MacOS/rgpdf
+      - name: Check packaged DOCX search and PDF output on WKWebView
+        continue-on-error: true # The packaged renderer is still unverified on macOS.
+        run: uv run --frozen --extra builtin-word python scripts/check_docx_renderer.py --binary dist/rgpdf.app/Contents/MacOS/rgpdf
       - name: Verify and package App as DMG
         shell: bash
         run: |

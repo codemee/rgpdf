@@ -235,6 +235,8 @@ After toolbar artwork changes, regenerate the README images with
 
 See [Technical details](https://github.com/codemee/rgpdf/blob/v0.1.19/docs/TECHNICAL.md) for architecture, matching semantics, concurrency, and release engineering. Version history is in the [changelog](https://github.com/codemee/rgpdf/blob/v0.1.19/CHANGELOG.md).
 
+For an upstream DOCX renderer update, follow the [snapshot rebuild and verification procedure](https://github.com/codemee/rgpdf/blob/main/docs/TECHNICAL.md#updating-the-vendored-docx-renderer).
+
 ## Releases
 
 [GitHub Releases](https://github.com/codemee/rgpdf/releases/latest) provide Windows folder ZIPs, macOS Apps, SHA-256 checksums, and corresponding source archives. Python packages are available on PyPI. The `latest` Git tag points to the newest published source release.

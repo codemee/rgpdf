@@ -63,7 +63,17 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 | --- | --- |
 | `word_conversion.py` | 轉換模式（`auto`、`office`、`builtin`、`builtin-fast`；`set_converter_mode`）、`_OoxmlConverter`（父行程端）、快取名稱 `ooxml-r2`／`ooxml-fast-r2`（輸出改變時請提高後綴） |
 | `ooxml_worker.py` | 子行程：隱藏的 pywebview 視窗、本機 HTTP 伺服器、組合 PDF |
-| `assets/ooxml/` | 內附 `@silurus/ooxml` 0.91.2 的 `dist/`（僅 DOCX，約 8.4 MB：`docx.mjs` 與 `docx-source-worker.mjs` 的遞迴相依，加上 wasm 解析器與 render worker；MIT，附其聲明）；由 `converter.html` 驅動。根目錄 `.gitignore` 會忽略 `dist/`，因此為此資料夾加了例外——少了它，取得的原始碼只有 `converter.html` 而沒有模組，每次轉換都會以 `Importing a module script failed` 失敗。更動檔案後請以 `uv run rgpdf --ooxml-worker src/rgpdf/assets/ooxml/warm.docx OUT.pdf` 確認 |
+| `assets/ooxml/` | 內附 `@silurus/ooxml` 的 DOCX 資源，由 `SNAPSHOT.json` 固定版本、壓縮檔網址、SHA-512 與各檔案的 SHA-256。`converter.html` 與 `direct_preview.html` 共用這些資源。Windows 和 macOS 封裝只收錄快照及 rgPDF 的整合檔案。 |
+
+### 更新內附的 DOCX 渲染器
+
+在專案根目錄執行下列命令。驗證與重建透過 uv 執行 Python；從 npm 下載時需要網路，也可用 `--archive` 提供本機壓縮檔。
+
+1. 執行 `uv run python scripts/vendor_ooxml.py rebuild --verify` 重現目前版本。工具會核對 npm 壓縮檔的 SHA-512、重建 DOCX 資源清單，再逐檔比對雜湊。
+2. 開一個獨立更新分支。讀過上游發布說明後，執行 `uv run python scripts/vendor_ooxml.py rebuild --version X.Y.Z --output .test-tmp-ooxml-next`，把指定版本預先輸出，檢查檔案數、體積、授權和資源差異。工具會追蹤常值匯入與資源網址；上游新增以程式計算的網址時，仍需人工檢查與執行驗證。
+3. 在乾淨的 checkout 執行 `uv run python scripts/vendor_ooxml.py rebuild --version X.Y.Z --integrity SHA512_VALUE --apply`，使用暫存版 `SNAPSHOT.json` 的完整性雜湊。若已有本機壓縮檔，可加上 `--archive ARCHIVE.tgz`。命令會替換內附快照，保留 rgPDF 的 HTML 與範例。
+4. 執行 `uv run python scripts/vendor_ooxml.py check --strict` 與完整測試，再分別在 Windows 和 macOS 執行 `uv run --extra builtin-word python scripts/check_docx_renderer.py`。若樣本在前幾頁就有命中，可加 `--source FILE.docx --query KEYWORD --progressive`。用含中日韓文字、表格、註腳的樣本比較頁碼、標示和排版時間。發布 CI 也會對封裝版執行驗證；macOS 渲染檢查在該平台完成驗證前先回報結果，不阻擋發布。
+5. 若新版改變 PDF 輸出，同步更新 `OOXML_NAME` 和 `OOXML_FAST_NAME` 的尾碼，避免搜尋或匯出沿用上一版的 PDF 快取。快照與整合改動一起提交，方便回退。
 | `conversion_service.py` | 記錄執行中項目的（已轉頁數、總頁數；總頁數 `-1` 表示 worker 啟動中、`0` 表示載入文件、`n` 表示逐頁算圖）；`progress()`／`running()` 供預覽區與狀態列使用 |
 
 **行程模型。** worker 以 `python -m rgpdf.ooxml_worker` 執行（封裝版為 `rgpdf.exe --ooxml-worker`，在 `bootstrap.main` 解析參數前分派）。它從隨機的 `127.0.0.1` 埠提供資源與輸入檔，並在隱藏的系統 Web 視圖（Windows 為 WebView2）中載入。行程間用原始的 stdin／stdout 檔案描述子傳送 JSON 行（`pythonw` 下 `sys.stdout` 為 `None`）：`ready`、`begin`、`progress`、`done`、`error`。`word_conversion_session()` 讓每個轉換執行緒共用一個 `_OoxmlConverter`，所以一次搜尋只啟動一次 Web 視圖；閒置 90 秒後結束，取消、逾時或任何錯誤都會強制結束，不會在狀態不明時重用。

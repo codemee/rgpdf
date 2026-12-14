@@ -221,6 +221,8 @@ uv run rgpdf
 
 架構、匹配語意、並行處理與發布方式請參閱[技術細節](https://github.com/codemee/rgpdf/blob/v0.1.19/docs/TECHNICAL.zh-TW.md)，版本歷程請參閱[變更紀錄](https://github.com/codemee/rgpdf/blob/v0.1.19/CHANGELOG.zh-TW.md)。
 
+更新上游 DOCX 渲染器時，請依[快照重建與驗證流程](https://github.com/codemee/rgpdf/blob/main/docs/TECHNICAL.zh-TW.md#更新內附的-docx-渲染器)操作。
+
 ## 發布版本
 
 [GitHub Releases](https://github.com/codemee/rgpdf/releases/latest) 提供 Windows 資料夾 ZIP、macOS App、SHA-256 檢查碼與對應原始碼；Python 套件可從 PyPI 安裝。`latest` Git 標籤指向最新發布版本的原始碼。

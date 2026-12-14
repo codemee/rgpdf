@@ -6,6 +6,8 @@ All notable changes are documented here. Immutable releases use `vX.Y.Z`; the mo
 
 ## Unreleased
 
+- Record the exact DOCX renderer archive and asset hashes, and check the snapshot before bundling. Maintainers can reproduce or stage a renderer update without adding Node.js to the app.
+
 - Split Word processing from built-in PDF conversion quality in Settings. Each control has its own icons, and Fast is labeled lower resolution. Existing fast preferences carry over.
 - The settings panel notes that previews from the built-in renderer may differ from the same document in Microsoft Word.
 

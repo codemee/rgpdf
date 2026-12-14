@@ -13,6 +13,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from vendor_ooxml import MANIFEST, PROJECT_FILES, check_snapshot
+
 # Distributions whose licence files must travel with the binary (BSD/MIT require the notice).
 LICENSED_DISTRIBUTIONS = (
     "pywebview", "pythonnet", "clr_loader", "cffi", "pycparser", "bottle", "proxy_tools", "typing_extensions",
@@ -50,13 +52,18 @@ def builtin_word_bundle(project_root: Path):
             "uv sync --extra builtin-word"
         )
     assets = project_root / "src" / "rgpdf" / "assets" / "ooxml"
-    for required in ("converter.html", "direct_preview.html", "dist/docx.mjs", "dist/docx_parser_bg.wasm"):
+    for required in PROJECT_FILES:
         if not (assets / required).is_file():
-            raise SystemExit(
-                f"Missing renderer asset: {assets / required} "
-                "(is src/rgpdf/assets/ooxml/dist/ committed? .gitignore must not exclude it)"
-            )
-    datas = [(str(assets), "rgpdf/assets/ooxml")]
+            raise SystemExit(f"Missing renderer asset: {assets / required}")
+    try:
+        manifest, _ = check_snapshot(assets)
+    except (OSError, ValueError, KeyError) as error:
+        raise SystemExit(f"Invalid built-in renderer snapshot: {error}") from error
+    destination = Path("rgpdf/assets/ooxml")
+    datas = [
+        (str(assets / name), (destination / Path(name).parent).as_posix())
+        for name in (*manifest["files"], *PROJECT_FILES, "VERSION", MANIFEST)
+    ]
     pyobjc = [d.metadata["Name"] for d in importlib.metadata.distributions()
               if (d.metadata["Name"] or "").lower().startswith("pyobjc")] if sys.platform == "darwin" else []
     for name in (*LICENSED_DISTRIBUTIONS, *pyobjc):

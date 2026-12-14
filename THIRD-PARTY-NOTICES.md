@@ -53,9 +53,10 @@ existing Microsoft Word installation; Microsoft Word itself is not included.
 
 Copyright (c) 2026 Yuki Yokotani. MIT License.
 
-The built-in Word converter bundles the DOCX parts of the `@silurus/ooxml` 0.91.2
-distribution in `src/rgpdf/assets/ooxml/` (license and the project's own third-party
-notices are kept next to it, in `LICENSE` and `THIRD_PARTY_NOTICES.md`).
+The built-in Word renderer bundles the DOCX parts of `@silurus/ooxml` in
+`src/rgpdf/assets/ooxml/`. The pinned version and archive integrity are recorded
+in `SNAPSHOT.json`. The distribution's license and third-party notices are kept
+next to it in `LICENSE` and `THIRD_PARTY_NOTICES.md`.
 
 - Project: <https://github.com/yukiyokotani/office-open-xml-viewer>
 - License: <https://opensource.org/license/mit>
