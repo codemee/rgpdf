@@ -24,7 +24,7 @@ On Windows, the main toolbar doubles as the title bar, with the tab bar integrat
 
 Click the preview page or its surrounding blank area to focus it, then use Left/Right or Page Up/Page Down to browse pages. The search target, file, match, and preview panes emphasize their border when they contain keyboard focus. Clicking the same match again returns to its first page after browsing elsewhere; clicking it on that page avoids reloading. A subtle thin divider sits below the tab row.
 
-rgPDF searches PDF text layers and, with the [built-in Word component](#word-converter), searches DOCX directly without creating a PDF cache. rgPDF never runs document macros, performs OCR, or modifies source files.
+rgPDF searches PDF text layers and, with the [built-in Word component](#word-processing), searches DOCX directly without creating a PDF cache. rgPDF never runs document macros, performs OCR, or modifies source files.
 
 DOCX search first shows text matches without page numbers. When a matching page becomes available, the preview shows it with a provisional page number and highlights. Full layout then confirms the results and replaces the preliminary matches. Legacy `.doc`, unavailable native rendering, or unsupported files can use the PDF conversion queue. Opening folders does not start searches or conversion.
 
@@ -123,18 +123,22 @@ if total size exceeds 500 MB. Use **Cancel** to stop a search.
 
 The file list sits above the match list on the left, each using the full left-pane width. Drag their divider to adjust heights; the page preview remains on the right.
 
-### Word converter
+### Word processing
 
-Auto prefers Word or LibreOffice for search and preview. When neither is installed, Auto searches `.docx` directly if the built-in component and system WebView are available. The Built-in modes prefer direct DOCX search even if Word is installed. Direct preview is an approximation: pages and complex layouts may differ from Word. The converter choices still control PDF export and any PDF fallback.
-
-The **Word converter** button in the Settings panel (the "…" menu) cycles through:
+The Settings panel (the “…” menu) has two independent controls. **Word processing** selects how rgPDF searches and previews DOCX files:
 
 | Icon | Mode | Behavior |
 | --- | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_auto.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_auto.png" width="34" height="34" alt="Auto"></picture> | Auto (default) | Prefer Word, then LibreOffice. If neither is installed, search DOCX directly when available |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/scope_word.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/scope_word.png" width="34" height="34" alt="Word"></picture> | Word / LibreOffice only | Never uses the built-in converter |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_builtin.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_builtin.png" width="34" height="34" alt="Built-in"></picture> | Built-in (full quality) | Direct DOCX search; full quality for PDF conversion |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_fast.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_fast.png" width="34" height="34" alt="Fast"></picture> | Built-in (fast) | Direct DOCX search; faster, smaller output for PDF conversion |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/dark/converter_auto.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/converter_auto.png" width="34" height="34" alt="Auto"></picture> | Auto (default) | Prefer Word, then LibreOffice. If neither is installed, use direct DOCX search when available |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/scope_word.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/scope_word.png" width="34" height="34" alt="Word"></picture> | Word / LibreOffice only | Preview using the layout produced by Word or LibreOffice |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/dark/converter_builtin.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/converter_builtin.png" width="34" height="34" alt="Built-in"></picture> | Built-in | Search DOCX directly. Layout may differ from Microsoft Word |
+
+**Built-in PDF conversion quality** applies only when the built-in renderer creates a PDF for export or fallback. It is disabled in Word / LibreOffice only mode.
+
+| Icon | Quality | PDF output |
+| --- | --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/dark/converter_quality.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/converter_quality.png" width="34" height="34" alt="Full quality"></picture> | Full quality (default) | Higher resolution, larger files |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/dark/converter_fast.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/converter_fast.png" width="34" height="34" alt="Fast"></picture> | Fast (lower resolution) | Faster conversion, smaller files |
 
 - The button appears only when the built-in converter is available. Install the optional component with `uv tool install "rgpdf[builtin-word]"` (`uv sync --extra builtin-word` in a development checkout). The Windows standalone download and the macOS app already include it, so nothing extra is needed (macOS is unverified).
 - On Windows it uses the system WebView2 (built into Windows 11), so no browser is downloaded; other platforms have not been verified.

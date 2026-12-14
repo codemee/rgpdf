@@ -26,6 +26,7 @@ from rgpdf.word_conversion import (
 @pytest.fixture(autouse=True)
 def reset_mode(monkeypatch):
     monkeypatch.setattr(word_conversion, "_converter_mode", "auto")
+    monkeypatch.setattr(word_conversion, "_builtin_pdf_quality", "high")
     monkeypatch.setattr(word_conversion, "_ooxml_available", lambda: True)
     monkeypatch.setattr(word_conversion, "_libreoffice_executable", lambda: Path("soffice"))
 
@@ -47,6 +48,11 @@ def test_office_mode_never_uses_the_built_in_renderer():
 def test_builtin_mode_uses_only_the_built_in_renderer():
     set_converter_mode("builtin")
     assert names() == [word_conversion.OOXML_NAME]
+
+
+def test_auto_keeps_office_priority_when_fast_pdf_output_is_selected():
+    set_converter_mode("auto", quality="fast")
+    assert names()[-2:] == ["libreoffice", word_conversion.OOXML_FAST_NAME]
 
 
 def test_unknown_mode_falls_back_to_auto():

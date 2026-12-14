@@ -24,7 +24,7 @@ Windows 版以主工具列兼任標題列，標籤列整合在標題列左側、
 
 點選預覽頁面或其空白區域即可取得輸入焦點，以 ←／→ 或 Page Up／Page Down 翻到前後頁。搜尋標的、檔案、命中項目與預覽窗格會以外框強調目前焦點所在位置。翻頁後再次點選同一筆命中，也會返回該命中的起始頁；已在該頁時不重複載入。標籤列下方使用較淡的細分隔線。
 
-rgPDF 可搜尋 PDF 的文字層。啟用[內建 Word 元件](#word-轉換方式)後，也可直接搜尋 DOCX，不產生 PDF 快取。rgPDF 不會執行文件巨集、不執行 OCR，也不修改來源檔案。
+rgPDF 可搜尋 PDF 的文字層。啟用[內建 Word 元件](#word-處理方式)後，也可直接搜尋 DOCX，不產生 PDF 快取。rgPDF 不會執行文件巨集、不執行 OCR，也不修改來源檔案。
 
 DOCX 搜尋會先顯示不含頁碼的初步文字命中。命中頁面排好後即可預覽，顯示暫定頁碼與螢光標示。全檔排版完成後，會以正式結果取代初步命中。舊式 `.doc`、系統 WebView 不可用或無法直接排版的文件，可改走 PDF 轉換佇列。開啟資料夾不會自動搜尋或轉檔。
 
@@ -118,18 +118,22 @@ F3／Alt+F3 切換目前標籤的下一個／上一個命中，並可跨文件�
 
 檔案清單與命中項目在左側上下排列，各自使用整個左側寬度；拖曳兩者之間的分隔線可調整高度。頁面預覽保留在右側。
 
-### Word 轉換方式
+### Word 處理方式
 
-「自動」優先用 Word 或 LibreOffice 搜尋與預覽。兩者都未安裝時，若內建 Word 元件與系統 WebView 可用，就直接搜尋 `.docx`。兩種「內建」模式即使有安裝 Word，也會優先直接搜尋 DOCX。直接預覽的分頁與複雜版面可能與 Word 不同。匯出 PDF 或需要退回轉檔時，仍會依模式選擇轉換器。
+設定面板（「…」）提供兩個獨立的選項。**Word 處理方式**決定如何搜尋和預覽 DOCX：
 
-設定面板（「…」）中的「Word 轉換方式」按鈕可循環切換：
-
-| 圖示 | 模式 | 說明 |
+| 圖示 | 模式 | 行為 |
 | --- | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_auto.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_auto.png" width="34" height="34" alt="自動"></picture> | 自動（預設） | 優先使用 Word，其次 LibreOffice。兩者都未安裝時，可用內建元件直接搜尋 DOCX |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/scope_word.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/scope_word.png" width="34" height="34" alt="Word"></picture> | 僅 Word／LibreOffice | 不使用內建轉換 |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_builtin.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_builtin.png" width="34" height="34" alt="內建"></picture> | 內建（完整品質） | 直接搜尋 DOCX；轉 PDF 時使用內建完整品質 |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/converter_fast.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/converter_fast.png" width="34" height="34" alt="快速"></picture> | 內建（快速） | 直接搜尋 DOCX；轉 PDF 時使用內建快速模式 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/dark/converter_auto.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/converter_auto.png" width="34" height="34" alt="自動"></picture> | 自動（預設） | 優先使用 Word，其次 LibreOffice。兩者都未安裝時，可用內建引擎直接搜尋 DOCX |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/dark/scope_word.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/v0.1.19/docs/toolbar/scope_word.png" width="34" height="34" alt="Word"></picture> | 僅 Word／LibreOffice | 使用 Word 或 LibreOffice 的版面 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/dark/converter_builtin.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/converter_builtin.png" width="34" height="34" alt="內建"></picture> | 內建 | 直接搜尋 DOCX。預覽版面可能與 Microsoft Word 不同 |
+
+**內建 PDF 轉換品質**只在手動匯出或備援時，實際由內建引擎產生 PDF 才會生效。「僅 Word／LibreOffice」模式會停用此選項。
+
+| 圖示 | 品質 | PDF 輸出 |
+| --- | --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/dark/converter_quality.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/converter_quality.png" width="34" height="34" alt="完整品質"></picture> | 完整品質（預設） | 解析度較高，檔案較大 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/dark/converter_fast.png"><img src="https://raw.githubusercontent.com/codemee/rgpdf/main/docs/toolbar/converter_fast.png" width="34" height="34" alt="快速"></picture> | 快速（較低解析度） | 轉換較快，檔案較小 |
 
 - 按鈕只在內建轉換可用時才會出現。需另外安裝選用元件：`uv tool install "rgpdf[builtin-word]"`（開發環境用 `uv sync --extra builtin-word`）。Windows 免安裝版與 macOS App 已內含，不必另外安裝（macOS 尚未驗證）。
 - Windows 上使用系統內建的 WebView2（Windows 11 已內建），不需下載瀏覽器；其他平台尚未驗證。

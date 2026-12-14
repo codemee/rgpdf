@@ -37,6 +37,37 @@ def _source(root, stem):
     return path
 
 
+def test_running_service_uses_new_builtin_quality_for_next_export(qtbot, tmp_path, monkeypatch):
+    monkeypatch.setattr(word_conversion, "_converter_mode", "builtin")
+    monkeypatch.setattr(word_conversion, "_builtin_pdf_quality", "high")
+    monkeypatch.setattr(word_conversion, "_ooxml_available", lambda: True)
+    monkeypatch.setattr(word_conversion, "_cache_root", lambda: tmp_path / "cache")
+
+    class Builtin:
+        def prestart(self):
+            pass
+
+        def close(self):
+            pass
+
+        def convert(self, _source, target, _cancel, quality):
+            target.write_bytes(quality.encode())
+
+    monkeypatch.setattr(word_conversion, "_OoxmlConverter", Builtin)
+    service = WordConversionService()
+    try:
+        source = _source(tmp_path, "quality")
+        first = service.prepare(source)
+        word_conversion.set_converter_mode("builtin", quality="fast")
+        second = service.prepare(source)
+        assert first != second
+        assert first.read_bytes() == b"high"
+        assert second.read_bytes() == b"fast"
+    finally:
+        service.close()
+        qtbot.waitUntil(service.is_stopped)
+
+
 def test_fifo_dedup_and_independent_subscriber_cancel(qtbot, tmp_path, renderer):
     service, calls, started, release = renderer
     a = service.submit(_source(tmp_path, 'first'))

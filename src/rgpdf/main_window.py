@@ -26,6 +26,7 @@ from rgpdf.word_conversion import clear_word_cache
 class MainWindow(QMainWindow):
     LANGUAGE_CYCLE = ('system', 'zh_TW', 'en')
     THEME_CYCLE = ('system', 'light', 'dark')
+    WORD_MODE_CYCLE = ('auto', 'office', 'builtin')
 
     def __init__(self, apply_theme_callback, settings=None):
         super().__init__()
@@ -49,11 +50,19 @@ class MainWindow(QMainWindow):
         from rgpdf import word_conversion
         self.builtin_converter_available = word_conversion.builtin_converter_available()
         self.converter_mode = self.settings.value('word/converter_mode', 'auto', type=str)
-        if self.converter_mode not in word_conversion.CONVERTER_MODES or (
-            self.converter_mode.startswith('builtin') and not self.builtin_converter_available
+        default_quality = 'fast' if self.converter_mode == 'builtin-fast' else 'high'
+        self.builtin_pdf_quality = self.settings.value('word/builtin_pdf_quality', default_quality, type=str)
+        if self.builtin_pdf_quality not in ('high', 'fast'):
+            self.builtin_pdf_quality = default_quality
+        if self.converter_mode == 'builtin-fast':
+            self.converter_mode = 'builtin'
+            self.settings.setValue('word/converter_mode', self.converter_mode)
+            self.settings.setValue('word/builtin_pdf_quality', self.builtin_pdf_quality)
+        if self.converter_mode not in self.WORD_MODE_CYCLE or (
+            self.converter_mode == 'builtin' and not self.builtin_converter_available
         ):
             self.converter_mode = 'auto'
-        word_conversion.set_converter_mode(self.converter_mode)
+        word_conversion.set_converter_mode(self.converter_mode, quality=self.builtin_pdf_quality)
         if sys.platform != 'darwin':  # macOS keeps the application (Dock) icon
             self.setWindowIcon(application_icon())
         self.setAcceptDrops(True)
@@ -449,6 +458,8 @@ class MainWindow(QMainWindow):
         busy = self.any_busy()
         for tab in self._pages:
             tab.cache_button.setEnabled(not busy)
+            tab.converter_button.setEnabled(not busy)
+            tab.converter_quality_button.setEnabled(not busy and self.converter_mode != 'office')
         count = sum(tab.is_busy() for tab in self._pages if tab is not self.current_tab)
         self.background_label.setText(self.t('background_jobs', count=count) if count else '')
         self._refresh_titles()
@@ -484,11 +495,23 @@ class MainWindow(QMainWindow):
             tab._refresh_settings_buttons()
 
     def _cycle_converter_mode(self):
-        from rgpdf import word_conversion
-        modes = word_conversion.CONVERTER_MODES
+        if self.any_busy() or not self.builtin_converter_available:
+            return
+        modes = self.WORD_MODE_CYCLE
         self.converter_mode = modes[(modes.index(self.converter_mode) + 1) % len(modes)]
-        word_conversion.set_converter_mode(self.converter_mode)
+        self._save_word_options()
+
+    def _cycle_builtin_pdf_quality(self):
+        if self.any_busy() or self.converter_mode == 'office' or not self.builtin_converter_available:
+            return
+        self.builtin_pdf_quality = 'fast' if self.builtin_pdf_quality == 'high' else 'high'
+        self._save_word_options()
+
+    def _save_word_options(self):
+        from rgpdf import word_conversion
+        word_conversion.set_converter_mode(self.converter_mode, quality=self.builtin_pdf_quality)
         self.settings.setValue('word/converter_mode', self.converter_mode)
+        self.settings.setValue('word/builtin_pdf_quality', self.builtin_pdf_quality)
         for tab in self._pages:
             tab._refresh_settings_buttons()
 

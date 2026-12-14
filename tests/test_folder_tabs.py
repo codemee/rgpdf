@@ -42,6 +42,26 @@ def _window(qtbot, tmp_path, *, converter_mode="auto"):
     return window
 
 
+def test_legacy_fast_mode_migrates_and_word_settings_cycle_independently(qtbot, tmp_path, monkeypatch):
+    monkeypatch.setattr(word_conversion, "_ooxml_available", lambda: True)
+    window = _window(qtbot, tmp_path, converter_mode="builtin-fast")
+    tab = window.current_tab
+    assert window.converter_mode == "builtin"
+    assert window.builtin_pdf_quality == "fast"
+    assert window.settings.value("word/converter_mode") == "builtin"
+    assert window.settings.value("word/builtin_pdf_quality") == "fast"
+    assert "lower resolution" in tab.converter_quality_button.toolTip()
+
+    tab.converter_button.click()
+    assert window.converter_mode == "auto" and window.builtin_pdf_quality == "fast"
+    tab.converter_button.click()
+    assert window.converter_mode == "office" and not tab.converter_quality_button.isEnabled()
+    tab.converter_button.click()
+    tab.converter_quality_button.click()
+    assert window.converter_mode == "builtin" and window.builtin_pdf_quality == "high"
+    window.close()
+
+
 def test_old_horizontal_splitter_restores_as_stacked_results(qtbot, tmp_path):
     legacy = QSplitter(Qt.Orientation.Horizontal)
     qtbot.addWidget(legacy)

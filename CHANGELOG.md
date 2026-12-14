@@ -6,6 +6,7 @@ All notable changes are documented here. Immutable releases use `vX.Y.Z`; the mo
 
 ## Unreleased
 
+- Split Word processing from built-in PDF conversion quality in Settings. Each control has its own icons, and Fast is labeled lower resolution. Existing fast preferences carry over.
 - The settings panel notes that previews from the built-in renderer may differ from the same document in Microsoft Word.
 
 - Search DOCX directly in the main window through the system WebView. Show a highlighted page as soon as a match is available, then confirm the results after layout completes. Direct search does not create a PDF cache. Auto still prefers Word or LibreOffice when installed. Legacy Word files, PDF export, and conversion fallback retain the existing conversion path.

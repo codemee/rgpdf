@@ -3,6 +3,7 @@
 """One application-wide, FIFO Word renderer with reference-counted requests."""
 
 from concurrent.futures import Future
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Queue
@@ -11,7 +12,7 @@ from threading import Event, Lock, Thread
 from PySide6.QtCore import QObject, Signal
 
 from rgpdf.word_conversion import (
-    ConversionCancelled, cached_word_pdf, convert_word_to_pdf, word_conversion_session,
+    ConversionCancelled, _converter_names, cached_word_pdf, convert_word_to_pdf, word_conversion_session,
 )
 
 
@@ -140,7 +141,9 @@ class WordConversionService(QObject):
     def _run(self):
         # COM and its lazy Word instance live exclusively on this thread.
         try:
-            with word_conversion_session(warm_up=True) as converters:
+            with ExitStack() as session:
+                selection = _converter_names()
+                converters = session.enter_context(word_conversion_session(warm_up=True))
                 while True:
                     entry = self._queue.get()
                     if entry is None:
@@ -152,6 +155,11 @@ class WordConversionService(QObject):
                             self._running = entry
                         entry.state = "converting"
                         self.changed.emit(entry.path, entry.state, 0)
+                        current_selection = _converter_names()
+                        if current_selection != selection:
+                            session.close()
+                            converters = session.enter_context(word_conversion_session(warm_up=True))
+                            selection = current_selection
                         result = cached_word_pdf(entry.path) or convert_word_to_pdf(
                             entry.path, converters=converters, cancel_event=entry.cancel,
                             progress=lambda done, total: setattr(entry, "progress", (done, total)),

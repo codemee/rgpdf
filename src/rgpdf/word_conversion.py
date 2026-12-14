@@ -451,11 +451,13 @@ OOXML_FAST_NAME = "ooxml-fast-r2"
 # renderer; "office" never uses the built-in one; "builtin" uses only the built-in one.
 CONVERTER_MODES = ("auto", "office", "builtin", "builtin-fast")
 _converter_mode = "auto"
+_builtin_pdf_quality = "high"
 
 
-def set_converter_mode(mode: str) -> None:
-    global _converter_mode
+def set_converter_mode(mode: str, *, quality: str = "high") -> None:
+    global _converter_mode, _builtin_pdf_quality
     _converter_mode = mode if mode in CONVERTER_MODES else "auto"
+    _builtin_pdf_quality = "fast" if quality == "fast" or mode == "builtin-fast" else "high"
 
 
 def converter_mode() -> str:
@@ -463,13 +465,12 @@ def converter_mode() -> str:
 
 
 def _converter_names() -> tuple[str, ...]:
-    if _converter_mode == "builtin":
-        return (OOXML_NAME,)
-    if _converter_mode == "builtin-fast":
-        return (OOXML_FAST_NAME,)
+    builtin = OOXML_FAST_NAME if _builtin_pdf_quality == "fast" or _converter_mode == "builtin-fast" else OOXML_NAME
+    if _converter_mode in ("builtin", "builtin-fast"):
+        return (builtin,)
     if _converter_mode == "office":
         return ("microsoft-word", "libreoffice")
-    return ("microsoft-word", "libreoffice", OOXML_NAME)
+    return ("microsoft-word", "libreoffice", builtin)
 
 
 def available_converters() -> list[Converter]:

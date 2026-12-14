@@ -47,6 +47,8 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 
 主視窗在「內建」模式下使用相同的系統渲染器。「自動」則優先使用 Word 或 LibreOffice，兩者都未安裝時才走直接搜尋。DOCX 另有排版佇列，已就緒的 PDF 和轉檔工作仍可並行處理。每個標籤共用一個 WebView 子程序排版和按需繪頁，索引與圖片保存在記憶體中。原有預覽窗格負責繪製螢光標示和選取文字。備援轉檔、舊式 Word 檔及手動匯出仍走原本的 PDF 佇列。封裝版透過 `--direct-docx-worker` 啟動子程序，沿用既有的 PyInstaller 渲染資源與平台後端。
 
+設定分別以 `word/converter_mode` 儲存 Word 處理方式，以 `word/builtin_pdf_quality` 儲存內建 PDF 品質。舊的 `builtin-fast` 會遷移成 `builtin` 加上快速品質。只有實際產生內建 PDF（包含「自動」的內建備援）時，品質才會影響轉換器與快取鍵。共用轉檔程序會在設定改變後，為後續工作更新轉換器。
+
 在專案根目錄執行 `uv run --extra builtin-word python prototypes/word-preview/direct_preview.py`。獨立的 Qt 視窗透過 pywebview 子程序使用系統 WebView，Windows 為 WebView2，macOS 為 WKWebView。它可開啟一份 DOCX，使用與 rgPDF 相同的 Python regex 引擎搜尋排版後的文字，只繪製目前查看的頁面並標示命中。畫面會顯示開啟、索引、搜尋及繪製耗時。頁碼由隨附的 DOCX 引擎決定，原型對換行的判定可能與 PDF 搜尋結果不同。
 
 排版期間可先搜尋 DOCX 文字，顯示初步命中。已排出的頁面若有命中，就能先預覽，並顯示暫定頁碼與標示。整份文件排版完成後，會以完整的結果取代初步結果。排版引擎會決定可見文字與閱讀順序，所以兩階段的命中數可能不同。

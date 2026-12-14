@@ -114,6 +114,7 @@ class FolderTab(QWidget):
         self.context_menu_button = SettingsButton("context_menu", checkable=True)
         self.theme_button = self._settings_button()
         self.converter_button = self._settings_button()
+        self.converter_quality_button = self._settings_button()
         self.regex_button = self._settings_button(checkable=True)
         self.regex_button.setChecked(use_regex)
         self.line_wrap_button = self._settings_button(checkable=True)
@@ -247,17 +248,19 @@ class FolderTab(QWidget):
         self.settings_panel_title.setStyleSheet("font-weight: 600;")
         panel_layout.addWidget(self.settings_panel_title)
         self.settings_panel_labels = {}
+        self.settings_word_rows = {}
         for key, button in (
             ("context", self.context_menu_button), ("language", self.language_button),
             ("theme", self.theme_button), ("converter", self.converter_button),
+            ("converter_quality", self.converter_quality_button),
         ):
             row = QHBoxLayout()
             row.setSpacing(8)
             row.addWidget(button)
             label = QLabel()
             label.setWordWrap(True)
-            if key == "converter":
-                self.settings_converter_row = row
+            if key in {"converter", "converter_quality"}:
+                self.settings_word_rows[key] = row
                 margins = panel_layout.contentsMargins()
                 label.setFixedWidth(self.settings_panel.width() - margins.left() - margins.right()
                                     - button.width() - row.spacing())
@@ -408,21 +411,27 @@ class FolderTab(QWidget):
         converter_text = self.converter_button.toolTip()
         if note:
             converter_text += "\n" + note
-        converter_label = self.settings_panel_labels["converter"]
-        converter_label.setText(converter_text)
-        converter_label.setMinimumHeight(0)
-        converter_label.setMinimumHeight(converter_label.heightForWidth(converter_label.width()))
+        quality_text = self.converter_quality_button.toolTip()
+        for key, button, text in (
+            ("converter", self.converter_button, converter_text),
+            ("converter_quality", self.converter_quality_button, quality_text),
+        ):
+            label = self.settings_panel_labels[key]
+            label.setText(text)
+            label.setMinimumHeight(0)
+            label.setMinimumHeight(label.heightForWidth(label.width()))
+            label.setVisible(builtin_available)
+            button.setVisible(builtin_available)
+            self.settings_word_rows[key].invalidate()
         self.converter_button.setAccessibleDescription(note)
-        self.converter_button.setVisible(builtin_available)
-        self.settings_panel_labels["converter"].setVisible(builtin_available)
+        self.converter_quality_button.setEnabled(self.host.converter_mode != "office" and not self.host.any_busy())
         state = self.t("enabled" if self.context_menu_button.isChecked() else "disabled")
         self.settings_panel_labels["context"].setText(f"{self.t('context_title')}：{state}")
         # Refresh the menu's cached widget-action geometry after the text wraps.
         layout = self.settings_panel.layout()
-        self.settings_converter_row.invalidate()
         layout.invalidate()
         self.settings_panel.setFixedHeight(layout.minimumSize().height())
-        self.settings_panel_action.setText(converter_text)
+        self.settings_panel_action.setText(converter_text + "\n" + quality_text)
         if self.settings_menu.isVisible():
             self.settings_menu.adjustSize()
 
@@ -586,6 +595,7 @@ class FolderTab(QWidget):
         self.context_menu_button.clicked.connect(self._toggle_panel_integration)
         self.theme_button.clicked.connect(self._cycle_theme)
         self.converter_button.clicked.connect(self._cycle_converter)
+        self.converter_quality_button.clicked.connect(self.host._cycle_builtin_pdf_quality)
         self.recursive_button.toggled.connect(self._recursive_changed)
         self.case_button.toggled.connect(self._case_changed)
         self.whole_word_button.toggled.connect(self._whole_word_changed)
@@ -1244,13 +1254,17 @@ class FolderTab(QWidget):
         self.theme_button.setAccessibleName(self.theme_button.toolTip())
         mode = self.host.converter_mode
         self.converter_button.set_icon_kind(
-            {"auto": "converter_auto", "office": "scope_word", "builtin": "converter_builtin",
-             "builtin-fast": "converter_fast"}[mode]
+            {"auto": "converter_auto", "office": "scope_word", "builtin": "converter_builtin"}[mode]
         )
         self.converter_button.setToolTip(
             f"{self.t('word_converter')}：{self.t('converter_' + mode.replace('-', '_'))}"
         )
         self.converter_button.setAccessibleName(self.converter_button.toolTip())
+        quality = self.host.builtin_pdf_quality
+        self.converter_quality_button.set_icon_kind("converter_fast" if quality == "fast" else "converter_quality")
+        self.converter_quality_button.setToolTip(
+            f"{self.t('builtin_pdf_quality')}：{self.t('builtin_pdf_' + quality)}"
+        )
         self._refresh_settings_panel()
         self.recursive_button.set_icon_kind("recursive")
         self.recursive_button.setToolTip(
