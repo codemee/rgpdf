@@ -28,6 +28,8 @@ rgPDF searches PDF text layers and, with the [built-in Word component](#word-pro
 
 DOCX search first shows text matches without page numbers. When a matching page becomes available, the preview shows it with a provisional page number and highlights. Full layout then confirms the results and replaces the preliminary matches. Legacy `.doc`, unavailable native rendering, or unsupported files can use the PDF conversion queue. Opening folders does not start searches or conversion.
 
+Previously viewed DOCX pages can reopen from an in-memory cache without laying out the document again. The cache is limited to 64 MiB for each window and is discarded when the window closes.
+
 **Whole word**, between Case sensitive and Regex, is off by default. When enabled, matches cannot touch Unicode word characters such as letters, digits, or underscores: `cat` matches `cat` and `cat-cat`, but excludes `catalog`, `bobcat`, and `cat_1`. It applies to literal text and regex and can be combined with case sensitivity. Preliminary and confirmed results use the same setting. Contiguous Chinese characters count as word characters; no dictionary-based segmentation is performed. The option is saved independently per tab and cannot be changed during that tab's search.
 
 PDF line breaks, page breaks and line-ending hyphens are preserved by default. Regex `^`/`$` match each line's start/end without adding `(?m)`; for example, `^\d+-\d+` finds chapter/page numbers at line starts. Use `\A`/`\Z` for the whole document or `(?-m)` to disable multiline anchors. Match across lines/pages with `alpha\s+beta`, or use `\n` for a specific break. Dot does not cross lines unless `(?s)` is enabled. Literal spaces do not automatically match line breaks.

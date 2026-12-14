@@ -34,6 +34,7 @@ from rgpdf.word_conversion import ConversionCancelled, WordConversionError
 
 class PreviewRenderSignals(QObject):
     finished = Signal(int, object, int, float, object)
+    cached = Signal(int, object, int, float, object)
     failed = Signal(int)
 
 
@@ -218,39 +219,52 @@ class PreviewRenderWorker(QRunnable):
                 zoom = min(self.available_width / total_width, self.available_height / total_height)
             elif self.fit_width:
                 zoom = min(3.0, max(0.35, max(200, self.available_width) / total_width))
-            frames = ({index: frame} if provisional else
-                      native.render(sizes, min(3.0, max(1.0, zoom)), self.cancel_event))
-            image = QImage(max(1, math.ceil(total_width * zoom)), max(1, math.ceil(total_height * zoom)),
-                           QImage.Format.Format_RGB888)
-            image.fill(QColor(self.background))
-            color = QColor(self.highlight_color)
-            color.setAlpha(105)
-            texts = []
-            with QPainter(image) as painter:
-                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-                for index, slot in slots:
-                    width, height = sizes[index]
-                    x = 0 if not paired else slot_width - width if slot == 0 else slot_width
-                    y = (total_height - height) / 2 if paired else 0
-                    page = frames[index]
-                    raster = QImage.fromData(page.png, "PNG")
-                    if raster.isNull():
-                        raise ValueError("DOCX preview image is invalid.")
-                    painter.drawImage(QRectF(x * zoom, y * zoom, width * zoom, height * zoom), raster)
-                    shape = QPainterPath()
-                    shape.setFillRule(Qt.FillRule.WindingFill)
-                    for highlight in self.match.highlights:
-                        if highlight.page_index == index:
-                            for left, top, right, bottom in highlight.rectangles:
-                                shape.addRect((x + left) * zoom, (y + top) * zoom,
-                                              (right - left) * zoom, (bottom - top) * zoom)
-                    painter.fillPath(shape, color)
-                    if page.text is not None:
-                        texts.append((page_text_from_layout(page.text), x, y))
-            text = merge_page_texts(texts) if texts else None
+            placements = {}
+            for index, slot in slots:
+                width, height = sizes[index]
+                x = 0 if not paired else slot_width - width if slot == 0 else slot_width
+                y = (total_height - height) / 2 if paired else 0
+                placements[index] = (x, y, width, height)
+            canvas_size = (max(1, math.ceil(total_width * zoom)), max(1, math.ceil(total_height * zoom)))
+            if provisional:
+                frames = {index: frame}
+            else:
+                dpr = min(3.0, max(1.0, math.ceil(zoom * 2) / 2))
+                cached = native.cached_pages(sizes, self.cancel_event)
+                if len(cached) == len(sizes) and any(page.dpr < dpr for page in cached.values()):
+                    image, text = self._compose_docx(cached, placements, canvas_size, zoom)
+                    self.signals.cached.emit(self.request_id, image, native.page_count, zoom, text)
+                frames = native.render(sizes, dpr, self.cancel_event)
+            image, text = self._compose_docx(frames, placements, canvas_size, zoom)
             self.signals.finished.emit(self.request_id, image, native.page_count, zoom, text)
         except (ConversionCancelled, WordConversionError, OSError, ValueError, IndexError):
             self.signals.failed.emit(self.request_id)
+
+    def _compose_docx(self, frames, placements, canvas_size, zoom):
+        image = QImage(*canvas_size, QImage.Format.Format_RGB888)
+        image.fill(QColor(self.background))
+        color = QColor(self.highlight_color)
+        color.setAlpha(105)
+        texts = []
+        with QPainter(image) as painter:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            for index, (x, y, width, height) in placements.items():
+                page = frames[index]
+                raster = QImage.fromData(page.png, "PNG")
+                if raster.isNull():
+                    raise ValueError("DOCX preview image is invalid.")
+                painter.drawImage(QRectF(x * zoom, y * zoom, width * zoom, height * zoom), raster)
+                shape = QPainterPath()
+                shape.setFillRule(Qt.FillRule.WindingFill)
+                for highlight in self.match.highlights:
+                    if highlight.page_index == index:
+                        for left, top, right, bottom in highlight.rectangles:
+                            shape.addRect((x + left) * zoom, (y + top) * zoom,
+                                          (right - left) * zoom, (bottom - top) * zoom)
+                painter.fillPath(shape, color)
+                if page.text is not None:
+                    texts.append((page_text_from_layout(page.text), x, y))
+        return image, merge_page_texts(texts) if texts else None
 
 
 class PdfPreview(QWidget):
@@ -605,6 +619,7 @@ class PdfPreview(QWidget):
             native=self._native,
         )
         worker.signals.finished.connect(self._render_finished)
+        worker.signals.cached.connect(self._show_render)
         worker.signals.failed.connect(self._render_failed)
         self._workers[request_id] = worker
         self._thread_pool.start(worker)
@@ -613,8 +628,14 @@ class PdfPreview(QWidget):
         self, request_id: int, image: QImage, page_count: int, zoom: float, page_text: PageText
     ) -> None:
         self._workers.pop(request_id, None)
+        if self._show_render(request_id, image, page_count, zoom, page_text):
+            self.rendered.emit()
+
+    def _show_render(
+        self, request_id: int, image: QImage, page_count: int, zoom: float, page_text: PageText | None
+    ) -> bool:
         if request_id != self._request_id:
-            return
+            return False
         self._page_count = page_count
         self._displayed_page = (self._path, self._page_index)
         self.loading_overlay.hide()
@@ -625,7 +646,7 @@ class PdfPreview(QWidget):
         self.image_label.set_page_text(page_text, zoom)
         self._update_controls()
         self._update_page_label()
-        self.rendered.emit()
+        return True
 
     def _render_failed(self, request_id: int) -> None:
         self._workers.pop(request_id, None)

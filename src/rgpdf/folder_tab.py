@@ -70,7 +70,7 @@ class FolderTab(QWidget):
         self._pdf_passwords = host._pdf_passwords
         self._password_dialog: QInputDialog | None = None
         self._closing = False
-        self._direct_renderer = DirectDocxRenderer()
+        self._direct_renderer = DirectDocxRenderer(host.docx_page_cache)
         self._direct_search = False
         self._search_progress_state: tuple[int, int, str] | None = None
         self._converting_word_name = ""

@@ -3,13 +3,14 @@
 """Search and preview DOCX layout in memory using the system WebView."""
 
 from base64 import b64decode
+from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 from pathlib import Path
 import subprocess
 import sys
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 
 from rgpdf.direct_docx_text import extract_pages
 from rgpdf.models import DocumentMatch, ExtractedDocument, TextMatch
@@ -30,6 +31,60 @@ def direct_docx_available():
 class PageImage:
     png: bytes
     text: ExtractedDocument | None = None
+    dpr: float = 1.0
+
+    def cache_size(self):
+        size = sys.getsizeof(self) + sys.getsizeof(self.png) + sys.getsizeof(self.dpr)
+        if self.text is not None:
+            refs = self.text.character_refs
+            size += sys.getsizeof(self.text) + sys.getsizeof(self.text.text) + sys.getsizeof(refs)
+            for ref in refs:
+                size += sys.getsizeof(ref)
+                if ref.rectangle is not None:
+                    # Count repeated coordinate references conservatively.
+                    size += sys.getsizeof(ref.rectangle) + sum(map(sys.getsizeof, ref.rectangle))
+        return size
+
+
+class DocxPageCache:
+    """Size-limited LRU of unmarked page images and selectable text."""
+
+    MAX_BYTES = 64 * 1024 * 1024
+
+    def __init__(self, max_bytes=MAX_BYTES):
+        self._max_bytes = max_bytes
+        self._bytes = 0
+        self._pages = OrderedDict()
+        self._lock = Lock()
+
+    def get(self, identity, pages, dpr=0):
+        hits = {}
+        with self._lock:
+            for page in pages:
+                key = (*identity, page)
+                entry = self._pages.get(key)
+                if entry is not None and entry[0].dpr >= dpr:
+                    hits[page] = entry[0]
+                    self._pages.move_to_end(key)
+        return hits
+
+    def put(self, identity, page, frame):
+        key = (*identity, page)
+        size = frame.cache_size() + sys.getsizeof(key)
+        if size > self._max_bytes:
+            return
+        with self._lock:
+            current = self._pages.get(key)
+            if current is not None:
+                if current[0].dpr >= frame.dpr:
+                    self._pages.move_to_end(key)
+                    return
+                self._bytes -= self._pages.pop(key)[1]
+            self._pages[key] = (frame, size)
+            self._bytes += size
+            while self._bytes > self._max_bytes:
+                _, (_, removed_size) = self._pages.popitem(last=False)
+                self._bytes -= removed_size
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +105,9 @@ class NativeDocument:
             return {page: image}
         return self.renderer.render(self, pages, dpr, cancel)
 
+    def cached_pages(self, pages, cancel):
+        return self.renderer.cached_pages(self, pages, cancel)
+
 
 def _fingerprint(path: Path):
     stat = path.stat()
@@ -59,8 +117,9 @@ def _fingerprint(path: Path):
 class DirectDocxRenderer(_OoxmlConverter):
     """Reuse one system WebView per folder tab, loading only the current DOCX."""
 
-    def __init__(self):
+    def __init__(self, page_cache=None):
         super().__init__()
+        self._page_cache = page_cache if page_cache is not None else DocxPageCache()
         self._opened = None
         self._closed = Event()
 
@@ -167,23 +226,44 @@ class DirectDocxRenderer(_OoxmlConverter):
                     early(DocumentMatch(path, relative, (match,), native=native))
                     early = None
 
+    def _preview_identity(self, document, cancel):
+        if self._closed.is_set() or (cancel and cancel.is_set()):
+            raise ConversionCancelled()
+        if _fingerprint(document.path) != document.fingerprint:
+            raise WordConversionError("The DOCX has changed. Search again to update the preview.")
+        return document.path, document.fingerprint
+
+    def cached_pages(self, document, pages, cancel):
+        return self._page_cache.get(self._preview_identity(document, cancel), pages)
+
     def render(self, document, pages, dpr, cancel):
+        pages = tuple(pages)
+        identity = self._preview_identity(document, cancel)
+        rendered = self._page_cache.get(identity, pages, dpr)
+        if len(rendered) == len(pages):
+            return rendered
         with self._job(cancel) as cancellation:
-            if _fingerprint(document.path) != document.fingerprint:
-                raise WordConversionError("The DOCX has changed. Search again to update the preview.")
-            identity = (document.path, document.fingerprint)
+            self._preview_identity(document, cancellation)
+            rendered.update(self._page_cache.get(identity, pages, dpr))
+            missing = [page for page in pages if page not in rendered]
+            if not missing:
+                return rendered
             if self._opened != identity:
                 self._send(["open", str(document.path)])
                 while self._receive(cancellation)[0] != "complete":
                     pass
                 self._opened = identity
-            rendered = {}
-            for page in pages:
+            generated = {}
+            for page in missing:
                 self._send(["render", page, dpr, None, None, True])
                 while True:
                     event, args = self._receive(cancellation)
                     if event == "rendered" and args[0] == page:
                         _, encoded, _, runs = args
-                        rendered[page] = PageImage(b64decode(encoded), extract_pages(json.loads(runs)))
+                        generated[page] = PageImage(b64decode(encoded), extract_pages(json.loads(runs)), dpr)
                         break
+            self._preview_identity(document, cancellation)
+            for page, frame in generated.items():
+                self._page_cache.put(identity, page, frame)
+            rendered.update(generated)
             return rendered

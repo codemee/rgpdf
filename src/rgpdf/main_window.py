@@ -14,6 +14,7 @@ from rgpdf import context_menu
 from rgpdf.buttons import SettingsButton
 from rgpdf.fullscreen_viewer import FullScreenViewer
 from rgpdf.conversion_service import WordConversionService
+from rgpdf.direct_docx import DocxPageCache
 from rgpdf.folder_session import FolderSettings, FolderTabState, TAB_DEFAULTS
 from rgpdf.folder_tab import FolderTab
 from rgpdf.i18n import translate
@@ -39,6 +40,7 @@ class MainWindow(QMainWindow):
         self._full_screen_viewer = None
         self._pdf_passwords = PdfPasswords()
         self.conversions = WordConversionService(self)
+        self.docx_page_cache = DocxPageCache()
         self.language_preference = self.settings.value('appearance/language', 'system', type=str)
         if self.language_preference not in self.LANGUAGE_CYCLE:
             self.language_preference = 'system'

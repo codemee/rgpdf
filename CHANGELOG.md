@@ -6,6 +6,8 @@ All notable changes are documented here. Immutable releases use `vX.Y.Z`; the mo
 
 ## Unreleased
 
+- Cache visited DOCX page images and selectable text in memory. Returning to a cached page skips layout and rendering, and zoom can show a cached image while a sharper one is produced.
+
 - Layer folder tabs with a slight overlap and solid fills, and use a short seam to separate adjacent inactive tabs. The active tab sits in front and keeps its accent underline.
 
 - Record the exact DOCX renderer archive and asset hashes, and check the snapshot before bundling. Maintainers can reproduce or stage a renderer update without adding Node.js to the app.
