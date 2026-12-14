@@ -43,6 +43,10 @@ rgPDF 支援 Python 3.12–3.13，並由 uv 管理。PySide6 提供桌面介面�
 
 每個標籤內搜尋與匯出互斥，不同標籤可同時執行，轉檔則共用服務依序處理；清除快取為全視窗操作，工作期間停用。先呼叫 `cached_word_pdf`，因此即使未安裝轉檔程式，也能沿用任一渲染器的有效快取；缺少快取才透過共用指紋快取 API 與共用轉檔服務 轉檔，不做內容初篩。先在輸出目錄暫存完整 PDF，再以獨占建立方式複製；明確選擇覆寫時才取代目標。獨占建立可避免檢查後才出現的同名檔遭覆寫，也不依賴硬連結支援。複製失敗會清除未完成的輸出，收集個別錯誤並繼續其他檔案。狀態列顯示進度，可取消並保留已完成的匯出與快取；關閉視窗會取消後續作業。最後輸出資料夾儲存於 `export/folder`。
 
+## DOCX 直接預覽實驗
+
+在專案根目錄執行 `uv run python prototypes/word-preview/direct_preview.py`。獨立的 Qt 視窗可開啟一份 DOCX，使用與 rgPDF 相同的 Python regex 引擎搜尋排版後的文字，只繪製目前查看的頁面並標示命中。畫面會顯示開啟、索引、搜尋及繪製耗時。頁碼由隨附的 DOCX 引擎決定，原型對換行的判定可能與 PDF 搜尋結果不同。
+
 ## 內建 Word 轉換
 
 選用的轉換器（`pip install "rgpdf[builtin-word]"`）可在沒有 Microsoft Word 或 LibreOffice 的情況下，把 `.docx` 轉成可搜尋的 PDF，搜尋、預覽與螢光標示沿用一般 PDF 管線，完全不需修改。它是 `word_conversion.available_converters()` 的第三個項目，與 `microsoft-word`、`libreoffice` 並列。

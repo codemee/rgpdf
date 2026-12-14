@@ -1,0 +1,53 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="qwebchannel.js"></script>
+<script type="module">
+import { DocxDocument } from './dist/docx.mjs';
+
+let doc, bridge;
+new QWebChannel(qt.webChannelTransport, channel => {
+  bridge = channel.objects.preview;
+  bridge.ready();
+});
+
+window.openDocx = async () => {
+  try {
+    doc?.destroy();
+    doc = null;
+    const response = await fetch('./input.docx');
+    const start = performance.now();
+    doc = await DocxDocument.load(await response.arrayBuffer());
+    await doc.waitUntilLayoutComplete();
+    const layout = performance.now() - start;
+    const pages = [];
+    for (let index = 0; index < doc.pageCount; index++) {
+      const { widthPt } = doc.pageSize(index);
+      const runs = await doc.collectPageRuns(index, { width: widthPt * 96 / 72 });
+      pages.push(runs.filter(run => run.text).map(run => ({
+        text: run.text,
+        bounds: run.highlightBounds ?? { y: run.y, height: run.h },
+        x: run.x,
+        width: run.w,
+        story: run.source?.story ?? '',
+        paragraph: run.paragraphId ?? run.source?.path ?? null,
+        clusters: (run.clusterBoxes ?? []).map(c => [c.start, c.end, c.x, c.width]),
+      })));
+    }
+    bridge.indexed(JSON.stringify(pages), layout, performance.now() - start - layout);
+  } catch (error) {
+    bridge.failed(String(error));
+  }
+};
+
+window.renderDocxPage = async (index, dpr) => {
+  try {
+    const start = performance.now();
+    const canvas = document.createElement('canvas');
+    const { widthPt } = doc.pageSize(index);
+    await doc.renderPage(canvas, index, { width: widthPt * 96 / 72, dpr });
+    bridge.rendered(index, canvas.toDataURL('image/png').split(',')[1], performance.now() - start);
+  } catch (error) {
+    bridge.failed(String(error));
+  }
+};
+</script>

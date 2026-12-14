@@ -43,6 +43,10 @@ The export icon reuses the combined search icon's 14×14 px marks and 24×24 px 
 
 Each tab excludes its own concurrent search/export, while different tabs run concurrently and share conversion through the service. Cache clearing remains application-wide and disabled during work. It checks `cached_word_pdf` first, so cached PDFs from either renderer work even without an installed converter. Missing entries use the shared fingerprint-keyed conversion API and the shared conversion service; export does not perform content screening. A complete PDF is staged in the output folder before exclusive target creation, or replacement when overwrite is selected. Exclusive creation protects against targets appearing after the initial check and does not require hard links. Failed incomplete copies are removed. Per-file errors are collected while other files continue. Status-bar progress and cancellation retain completed exports and caches; closing cancels remaining work. The last output folder is saved as `export/folder`.
 
+## Direct DOCX preview experiment
+
+Run `uv run python prototypes/word-preview/direct_preview.py` from the repository root. The standalone Qt window opens one DOCX, searches its laid-out text with the same Python regex engine as rgPDF, and draws only the selected page with highlights. It displays timings for opening, indexing, searching, and rendering. Its page numbers come from the bundled DOCX renderer, and its experimental line boundaries may differ from the PDF search results.
+
 ## Built-in Word renderer
 
 An optional converter (`pip install "rgpdf[builtin-word]"`) turns `.docx` into a searchable PDF without Microsoft Word or LibreOffice, so search, preview, and highlights reuse the normal PDF pipeline unchanged. It is a third entry in `word_conversion.available_converters()`, next to `microsoft-word` and `libreoffice`.
