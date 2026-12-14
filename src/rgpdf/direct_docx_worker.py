@@ -8,13 +8,20 @@ import json
 import mimetypes
 import os
 import sys
+import time
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
 
+MARKS = {"python_started": time.time()}
+
 import webview
 
+MARKS["webview_imported"] = time.time()
+
 from rgpdf.ooxml_worker import ASSET_DIR, _Handler, _module_graph
+
+MARKS["modules_imported"] = time.time()
 
 
 PAGE = ASSET_DIR / "direct_preview.html"
@@ -25,6 +32,8 @@ class Handler(_Handler):
         route = self.path.split("?", 1)[0]
         if route == "/direct_preview.html":
             hints = "".join(f'<link rel="modulepreload" href="/dist/{name}">' for name in _module_graph())
+            if os.environ.get("RGPDF_DOCX_TRACE"):
+                hints += "<script>window.rgpdfTrace = true</script>"
             data = PAGE.read_text(encoding="utf-8").replace("<!--modulepreload-->", hints).encode()
             mime = "text/html; charset=utf-8"
         else:
@@ -46,10 +55,11 @@ class Bridge:
         self._events = Queue()
 
     def ready(self):
+        MARKS["page_ready"] = time.time()
         self._events.put(("ready",))
 
-    def partial(self, revision, pages):
-        self._events.put(("partial", revision, pages))
+    def partial(self, revision, pages, first=0):
+        self._events.put(("partial", revision, pages, first))
 
     def partialRendered(self, revision, request, image):
         self._events.put(("image", revision, request, image))
@@ -59,6 +69,9 @@ class Bridge:
 
     def rendered(self, page, image, elapsed_ms, runs):
         self._events.put(("rendered", page, image, elapsed_ms, runs))
+
+    def trace(self, label, value):
+        self._events.put(("trace", label, value))
 
     def failed(self, message):
         self._events.put(("error", message))
@@ -80,7 +93,8 @@ def run_interactive(window, bridge, source):
                 bridge._events.put(("command", line))
         bridge._events.put(("stop",))
 
-    send(["ready", webview.guilib.renderer])
+    # Epoch seconds let the parent line startup phases up with its own spawn time.
+    send(["ready", webview.guilib.renderer, MARKS | {"ready_event": time.time()}])
     Thread(target=read_commands, daemon=True).start()
     while True:
         kind, *data = bridge._events.get()
@@ -122,6 +136,7 @@ def serve_native(source_path, task):
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=str(ASSET_DIR))) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         bridge = Bridge()
+        MARKS["server_up"] = time.time()
         window = webview.create_window(
             "rgPDF WebView probe", f"http://127.0.0.1:{server.server_port}/direct_preview.html",
             hidden=True, js_api=bridge,
@@ -131,6 +146,7 @@ def serve_native(source_path, task):
         def run():
             nonlocal result
             try:
+                MARKS["webview_started"] = time.time()
                 renderer = webview.guilib.renderer
                 expected = {"win32": "edgechromium", "darwin": "wkwebview"}[sys.platform]
                 if renderer != expected or any(name.startswith("PySide6.QtWebEngine") for name in sys.modules):

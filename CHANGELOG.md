@@ -4,9 +4,16 @@
 
 All notable changes are documented here. Immutable releases use `vX.Y.Z`; the moving `latest` tag points to the newest published release.
 
-## Unreleased
+## 0.1.20 — 2026-12-14
 
-- Cache visited DOCX page images and selectable text in memory. Returning to a cached page skips layout and rendering, and zoom can show a cached image while a sharper one is produced.
+- Shorten the wait for the first DOCX preview. The direct renderer now starts in the background shortly after the window opens, and when a search begins or the scope changes to Word or All, so the WebView boots while a folder is chosen and a query typed. It is kept for 5 minutes while unused and is never started for PDF-only scope.
+- While a long DOCX is still being laid out, only newly added pages are sent for the provisional match instead of the whole document each time.
+- Unconfirmed results show only "Unconfirmed" instead of a count that changes once results are confirmed.
+- Add `scripts/profile_docx_first_preview.py` and the `RGPDF_DOCX_TRACE` option to time WebView startup, layout, text transfer, and the first page paint separately.
+
+- Reuse in-memory text and page coordinates when changing the search query for unchanged DOCX files. Indexed results appear before any new previews are prepared.
+
+- Prepare the first confirmed DOCX match page before publishing the results, then prefetch remaining matching pages as space permits. Fit views reuse cached images, and explicit zoom can show a cached image while a sharper one is produced.
 
 - Layer folder tabs with a slight overlap and solid fills, and use a short seam to separate adjacent inactive tabs. The active tab sits in front and keeps its accent underline.
 

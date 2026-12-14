@@ -47,6 +47,8 @@ class FolderTab(QWidget):
     changed = Signal()
     LANGUAGE_CYCLE = ("system", "zh_TW", "en")
     THEME_CYCLE = ("system", "light", "dark")
+    PRESTART_DIRECT = True
+    PRESTART_IDLE_SECONDS = 300  # keep an unused, pre-started DOCX renderer while the user prepares a search
 
     def __init__(self, host, settings) -> None:
         super().__init__()
@@ -70,7 +72,7 @@ class FolderTab(QWidget):
         self._pdf_passwords = host._pdf_passwords
         self._password_dialog: QInputDialog | None = None
         self._closing = False
-        self._direct_renderer = DirectDocxRenderer(host.docx_page_cache)
+        self._direct_renderer = DirectDocxRenderer(host.docx_page_cache, host.docx_index_cache)
         self._direct_search = False
         self._search_progress_state: tuple[int, int, str] | None = None
         self._converting_word_name = ""
@@ -363,6 +365,16 @@ class FolderTab(QWidget):
         self._pending_timer.setInterval(150)
         self._pending_timer.timeout.connect(self._refresh_pending_preview)
         self._pending_timer.start()
+        # Let the window paint first; the WebView then boots while the user picks a folder and types.
+        QTimer.singleShot(1000, self._prestart_direct_renderer)
+
+    def _prestart_direct_renderer(self) -> None:
+        """Warm the DOCX renderer only for a visible tab whose scope will actually need it."""
+        if (not self.PRESTART_DIRECT or self._closing or not self.isVisible()
+                or self.search_scope not in ("word", "all")
+                or not direct_docx_available()):
+            return
+        self._direct_renderer.prestart(idle_seconds=self.PRESTART_IDLE_SECONDS)
 
     def detach_results(self) -> QSplitter:
         """Hand the files/matches panes to a floating panel (fullscreen layer)."""
@@ -815,7 +827,10 @@ class FolderTab(QWidget):
         self._set_searching(True)
 
         self._direct_search = options.search_scope in ("word", "all") and direct_docx_available()
-        if options.search_scope in ("word", "all") and not self._direct_search:
+        if self._direct_search:
+            # Boot the WebView while the folder is screened, instead of at the first DOCX.
+            self._direct_renderer.prestart()
+        elif options.search_scope in ("word", "all"):
             self.host.conversions.warm_up()
         worker = SearchWorker(options, passwords=self._pdf_passwords, conversion_service=self.host.conversions,
                               direct_renderer=self._direct_renderer if self._direct_search else None)
@@ -1042,11 +1057,13 @@ class FolderTab(QWidget):
     def _append_file(
         self, document: DocumentMatch | PreliminaryDocument, index: int, *, select_first: bool = True
     ) -> None:
-        count = self.t("pending_count", count=len(document.matches)) if isinstance(document, PreliminaryDocument) and document.matches else self.t("pending_page") if isinstance(document, PreliminaryDocument) else str(len(document.matches))
+        # Pending counts are provisional, so show only the state until the result is confirmed.
         if document.path in self._pending_errors:
             count = self.t("conversion_failed")
-        elif isinstance(document, DocumentMatch) and document.native and document.native.provisional:
-            count = self.t("pending_count", count=len(document.matches))
+        elif isinstance(document, PreliminaryDocument) or (document.native and document.native.provisional):
+            count = self.t("pending_page")
+        else:
+            count = str(len(document.matches))
         item = QTreeWidgetItem([str(document.relative_path), count])
         item.setData(0, Qt.ItemDataRole.UserRole, index)
         item.setToolTip(0, str(document.path))
@@ -1162,8 +1179,7 @@ class FolderTab(QWidget):
         for i, document in enumerate(self.documents):
             item = self.file_list.topLevelItem(i)
             if item is not None and isinstance(document, PreliminaryDocument):
-                text = self.t("pending_count", count=len(document.matches)) if document.matches else self.t("pending_page")
-                item.setText(1, self.t("conversion_failed") if document.path in self._pending_errors else text)
+                item.setText(1, self.t("conversion_failed" if document.path in self._pending_errors else "pending_page"))
         for i in range(self.match_list.topLevelItemCount()):
             item = self.match_list.topLevelItem(i)
             if not item.text(0)[0:1].isdigit():
@@ -1204,6 +1220,7 @@ class FolderTab(QWidget):
         self.search_scope = scopes[(scopes.index(self.search_scope) + 1) % len(scopes)]
         self.settings.setValue("search/scope", self.search_scope)
         self._refresh_settings_buttons()
+        self._prestart_direct_renderer()
 
     def _save_stem_filter(self) -> None:
         self.settings.setValue("search/stem_glob", self.stem_filter_edit.text())

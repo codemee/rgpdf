@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
+from functools import partial
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Event, Lock, Thread
@@ -348,7 +349,8 @@ class _PipelineCancellation:
 
 
 @contextmanager
-def _service_documents(paths, cancel_event, options, service, screening, candidate_found, preliminary, direct_search):
+def _service_documents(paths, cancel_event, options, service, screening, candidate_found, preliminary,
+                       direct_search, direct_lookup):
     """Submit all candidates without making discovery or ready PDFs wait."""
     from rgpdf.word_text import preliminary_document
 
@@ -358,6 +360,7 @@ def _service_documents(paths, cancel_event, options, service, screening, candida
     pending = set()
     finished_scanning = False
     native_jobs = Queue()
+    indexed_previews = []
     finished_native = direct_search is None
 
     def finish_if_idle():
@@ -383,14 +386,17 @@ def _service_documents(paths, cancel_event, options, service, screening, candida
 
     def search_direct():
         nonlocal finished_native
+
+        def publish(result):
+            ready.put(_PreparedDocument(result.path, result=result))
+
         try:
             while not cancellation.is_set():
                 path = native_jobs.get()
                 if path is None or cancellation.is_set():
                     break
                 try:
-                    result = direct_search(path, cancellation)
-                    ready.put(_PreparedDocument(path, result=result))
+                    direct_search(path, cancellation, publish)
                 except ConversionCancelled:
                     break
                 except (WordConversionError, ValueError, OSError):
@@ -400,6 +406,15 @@ def _service_documents(paths, cancel_event, options, service, screening, candida
                         ready.put(_PreparedDocument(path, error=exc))
                 except Exception as exc:
                     ready.put(_PreparedDocument(path, error=exc))
+            # Indexed results are already published. Prepare any new preview pages
+            # after the search jobs so layout never holds up the other results.
+            for prepare in indexed_previews:
+                if cancellation.is_set():
+                    break
+                try:
+                    prepare()
+                except ConversionCancelled:
+                    break
         finally:
             with lock:
                 finished_native = True
@@ -419,6 +434,14 @@ def _service_documents(paths, cancel_event, options, service, screening, candida
                         ready.put(_PreparedDocument(path, path))
                         continue
                     direct = direct_search is not None and path.suffix.casefold() == ".docx"
+                    if direct:
+                        indexed = direct_lookup(path, cancellation)
+                        if indexed is not None:
+                            result, prepare = indexed
+                            ready.put(_PreparedDocument(path, result=result))
+                            if result.matches:
+                                indexed_previews.append(prepare)
+                            continue
                     cached = None if direct else cached_word_pdf(path)
                     if cached is not None:
                         ready.put(_PreparedDocument(path, cached))
@@ -487,10 +510,11 @@ def _prepared_documents(
     conversion_service=None,
     preliminary=None,
     direct_search=None,
+    direct_lookup=None,
 ) -> Iterator[Iterator[_PreparedDocument]]:
     if conversion_service is not None:
         with _service_documents(paths, cancel_event, options, conversion_service,
-                                screening, candidate_found, preliminary, direct_search) as prepared:
+                                screening, candidate_found, preliminary, direct_search, direct_lookup) as prepared:
             yield prepared
         return
     # Separate screening, conversion, and PDF consumption. Neither producer waits
@@ -636,8 +660,14 @@ def search_folder(
 
     from rgpdf.pdf_search_process import PdfSearchProcess
 
-    def search_native(path, cancellation):
-        return direct_renderer.search(path, options, compiled, cancellation, direct_preview)
+    def search_native(path, cancellation, confirmed):
+        return direct_renderer.search(path, options, compiled, cancellation, direct_preview, confirmed=confirmed)
+
+    def lookup_native(path, cancellation):
+        result = direct_renderer.search_indexed(path, options, compiled, cancellation)
+        if result is not None:
+            return result, partial(direct_renderer.prefetch_indexed, result, cancellation)
+        return None
 
     process_context = PdfSearchProcess(options, cancel_event,
                                        password_requested=password_requested,
@@ -646,6 +676,7 @@ def search_folder(
         documents, cancel_event, conversion_started, conversion_finished,
         options, prepare_word, screening, candidate_found, conversion_service, preliminary,
         search_native if direct_renderer is not None else None,
+        lookup_native if direct_renderer is not None else None,
     ) as prepared:
         for index, item in enumerate(prepared, start=1):
             path = item.path

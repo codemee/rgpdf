@@ -414,6 +414,23 @@ def test_pdf_confirmation_removes_false_hits_or_shows_failure(qtbot, tmp_path, m
         assert tab.preview.busy_indicator.isHidden()
 
 
+@pytest.mark.parametrize(('scope', 'available', 'started'), [
+    ('pdf', True, False), ('word', True, True), ('all', True, True), ('word', False, False),
+])
+def test_direct_renderer_prestarts_only_when_the_scope_needs_it(
+    qtbot, tmp_path, monkeypatch, scope, available, started
+):
+    monkeypatch.setattr(FolderTab, 'PRESTART_DIRECT', True)
+    monkeypatch.setattr('rgpdf.folder_tab.direct_docx_available', lambda: available)
+    window = _window(qtbot, tmp_path)
+    tab = window.open_folder(tmp_path)
+    calls = []
+    monkeypatch.setattr(tab._direct_renderer, 'prestart', lambda **kwargs: calls.append(kwargs))
+    tab.search_scope = scope
+    tab._prestart_direct_renderer()
+    assert calls == ([{'idle_seconds': FolderTab.PRESTART_IDLE_SECONDS}] if started else [])
+
+
 def test_close_queued_tab_cancels_only_its_work(qtbot, tmp_path, monkeypatch):
     a, b = tmp_path / 'a', tmp_path / 'b'
     a.mkdir()

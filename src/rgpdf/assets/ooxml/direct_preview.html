@@ -5,6 +5,11 @@
 import { DocxDocument } from './dist/docx.mjs';
 
 let doc, bridge, revision = 0;
+let origin = 0;
+// Phase timings for profiling; only sent when the worker was started with RGPDF_DOCX_TRACE.
+const mark = (label, extra) => {
+  if (window.rgpdfTrace) bridge.trace(label, JSON.stringify({ at: +(performance.now() - origin).toFixed(1), ...extra }));
+};
 
 async function pageRuns(document, count, start = 0) {
   const pages = [];
@@ -27,6 +32,7 @@ async function pageRuns(document, count, start = 0) {
 window.openDocx = async () => {
   let collecting = false;
   let pending = false;
+  let sent = 0;
   const publish = async () => {
     if (!doc || doc.layoutComplete || collecting) return;
     const document = doc;
@@ -35,9 +41,15 @@ window.openDocx = async () => {
       do {
         pending = false;
         const version = revision;
-        const pages = await pageRuns(document, document.pageCount);
+        const started = performance.now();
+        // Send only pages added since the last partial; the last one sent may have been unfinished.
+        const first = Math.max(0, sent - 1);
+        const pages = await pageRuns(document, document.pageCount - first, first);
         if (document === doc && version === revision && !document.layoutComplete) {
-          bridge.partial(version, JSON.stringify(pages));
+          const json = JSON.stringify(pages);
+          mark('partial-runs', { first, pages: pages.length, collectMs: +(performance.now() - started).toFixed(1), bytes: json.length });
+          bridge.partial(version, json, first);
+          sent = first + pages.length;
         }
       } while (document === doc && pending && !document.layoutComplete);
     } catch (error) {
@@ -49,22 +61,30 @@ window.openDocx = async () => {
   try {
     doc?.destroy();
     doc = null;
+    origin = performance.now();
     const response = await fetch('./input.docx');
+    const buffer = await response.arrayBuffer();
+    mark('fetched', { bytes: buffer.byteLength });
     const start = performance.now();
-    doc = await DocxDocument.load(await response.arrayBuffer(), {
+    doc = await DocxDocument.load(buffer, {
       progressiveLayout: true,
+      ...(window.rgpdfTrace ? { onResourceMetrics: metrics => mark('metrics', { metrics }) } : {}),
       onLayoutPartial: () => {
+        mark('layout-partial', { pages: doc?.pageCount });
         revision++;
         pending = true;
         void publish();
       },
       onLayoutComplete: () => revision++,
     });
+    mark('loaded', { pages: doc.pageCount });
     revision++;
     void publish();
     await doc.waitUntilLayoutComplete();
     const layout = performance.now() - start;
+    mark('layout-complete', { pages: doc.pageCount });
     const pages = await pageRuns(doc, doc.pageCount);
+    mark('final-runs', { pages: pages.length });
     const sizes = Array.from({length: doc.pageCount}, (_, index) => {
       const {widthPt, heightPt} = doc.pageSize(index);
       return [widthPt * 96 / 72, heightPt * 96 / 72];
@@ -82,11 +102,16 @@ window.renderDocxPage = async (index, dpr, version, request, withText = false) =
     const canvas = document.createElement('canvas');
     const { widthPt } = doc.pageSize(index);
     await doc.renderPage(canvas, index, { width: widthPt * 96 / 72, dpr });
+    const painted = performance.now();
     if (version == null) {
       const runs = withText ? JSON.stringify(await pageRuns(doc, 1, index)) : "";
-      bridge.rendered(index, canvas.toDataURL('image/png').split(',')[1], performance.now() - start, runs);
+      const image = canvas.toDataURL('image/png').split(',')[1];
+      mark('rendered', { page: index, paintMs: +(painted - start).toFixed(1), totalMs: +(performance.now() - start).toFixed(1), pngBytes: image.length });
+      bridge.rendered(index, image, performance.now() - start, runs);
     } else if (version === revision && !doc.layoutComplete) {
-      bridge.partialRendered(version, request, canvas.toDataURL('image/png').split(',')[1]);
+      const image = canvas.toDataURL('image/png').split(',')[1];
+      mark('partial-rendered', { page: index, paintMs: +(painted - start).toFixed(1), totalMs: +(performance.now() - start).toFixed(1), pngBytes: image.length });
+      bridge.partialRendered(version, request, image);
     }
   } catch (error) {
     if (version == null) bridge.failed(String(error));

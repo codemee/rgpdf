@@ -231,10 +231,14 @@ class PreviewRenderWorker(QRunnable):
             else:
                 dpr = min(3.0, max(1.0, math.ceil(zoom * 2) / 2))
                 cached = native.cached_pages(sizes, self.cancel_event)
-                if len(cached) == len(sizes) and any(page.dpr < dpr for page in cached.values()):
-                    image, text = self._compose_docx(cached, placements, canvas_size, zoom)
-                    self.signals.cached.emit(self.request_id, image, native.page_count, zoom, text)
-                frames = native.render(sizes, dpr, self.cancel_event)
+                if len(cached) == len(sizes) and (self.fit_width or self.fit_page):
+                    frames = cached
+                else:
+                    if cached and (len(cached) < len(sizes) or any(page.dpr < dpr for page in cached.values())):
+                        available = {index: placements[index] for index in cached}
+                        image, text = self._compose_docx(cached, available, canvas_size, zoom)
+                        self.signals.cached.emit(self.request_id, image, native.page_count, zoom, text)
+                    frames = native.render(sizes, dpr, self.cancel_event)
             image, text = self._compose_docx(frames, placements, canvas_size, zoom)
             self.signals.finished.emit(self.request_id, image, native.page_count, zoom, text)
         except (ConversionCancelled, WordConversionError, OSError, ValueError, IndexError):
