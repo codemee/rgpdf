@@ -31,8 +31,7 @@ QFrame#folderTabs {
 }
 QTabBar#folderTabBar { background: palette(window); qproperty-drawBase: 0; }
 QTabBar#folderTabBar::tab {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 palette(midlight), stop:0.10 palette(alternate-base), stop:1 palette(alternate-base));
+    background: palette(alternate-base);
     color: palette(window-text);
     border: 0;
     border-bottom: 1px solid palette(midlight);
@@ -156,10 +155,7 @@ QAbstractScrollArea::corner { background: palette(alternate-base); border: 0; }
 
 
 DARK_STYLE = """
-QTabBar#folderTabBar::tab {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-        stop:0 palette(midlight), stop:0.10 palette(base), stop:1 palette(base));
-}
+QTabBar#folderTabBar::tab { background: palette(base); }
 QTabBar#folderTabBar::tab:selected { background: palette(alternate-base); }
 QTabBar#folderTabBar::tab:hover:!selected { background: palette(alternate-base); }
 QGroupBox::title { color: #b6f53c; }
